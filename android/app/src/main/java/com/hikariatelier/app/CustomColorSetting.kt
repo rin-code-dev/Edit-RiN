@@ -17,7 +17,8 @@ internal fun CustomColorSetting(
     label: String,
     value: Int,
     onChange: (Int) -> Unit,
-    text: (String) -> String
+    text: (String) -> String,
+    onChangeFinished: (() -> Unit)? = null
 ) {
     fun hex(color: Int) = "%06X".format(color and 0xFFFFFF)
     var input by rememberSaveable { mutableStateOf(hex(value)) }
@@ -38,7 +39,10 @@ internal fun CustomColorSetting(
                     val digits = raw.removePrefix("#")
                     if (digits.length <= 6 && digits.all { it in "0123456789abcdefABCDEF" }) {
                         input = digits.uppercase()
-                        if (digits.length == 6) onChange(digits.toInt(16) or 0xFF000000.toInt())
+                        if (digits.length == 6) {
+                            onChange(digits.toInt(16) or 0xFF000000.toInt())
+                            onChangeFinished?.invoke()
+                        }
                     }
                 },
                 prefix = { Text("#") }, singleLine = true,
@@ -63,7 +67,7 @@ internal fun CustomColorSetting(
                         val updated = (value and (255 shl shift).inv()) or (it.roundToInt() shl shift)
                         input = hex(updated)
                         onChange(updated)
-                    }, modifier = Modifier.weight(1f))
+                    }, onValueChangeFinished = onChangeFinished, modifier = Modifier.weight(1f))
             }
         }
     }

@@ -1,5 +1,7 @@
 package com.hikariatelier.app
 
+import java.net.InetAddress
+import java.net.URL
 import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,7 +47,43 @@ class P5WebEditorTest {
     fun usernameValidationRejectsPathsAndUrls() {
         assertTrue(validP5Username("creative-coder_5"))
         assertFalse(validP5Username("../account"))
+        assertFalse(validP5Username("."))
+        assertFalse(validP5Username(".."))
         assertFalse(validP5Username("https://editor.p5js.org"))
+    }
+
+    @Test
+    fun remoteP5UrlValidationRejectsSsrfAndAcceptsPublicHttps() {
+        val publicIp = arrayOf(InetAddress.getByAddress("assets.editor.p5js.org", byteArrayOf(93, 184.toByte(), 216.toByte(), 34)))
+        validateRemoteP5Url(URL("https://assets.editor.p5js.org/image.png")) { publicIp }
+
+        val badUrls = listOf(
+            "http://assets.editor.p5js.org/image.png",
+            "https://assets.editor.p5js.org:8443/image.png",
+            "https://user@assets.editor.p5js.org/image.png",
+            "https://localhost/image.png",
+            "https://service.local/image.png"
+        )
+        for (bad in badUrls) {
+            assertTrue("Expected rejection for $bad", runCatching { validateRemoteP5Url(URL(bad)) { publicIp } }.isFailure)
+        }
+
+        val privateIps = listOf(
+            byteArrayOf(127, 0, 0, 1),
+            byteArrayOf(10, 0, 0, 1),
+            byteArrayOf(192.toByte(), 168.toByte(), 1, 1),
+            byteArrayOf(172.toByte(), 16, 0, 1),
+            byteArrayOf(169.toByte(), 254.toByte(), 169.toByte(), 254.toByte()),
+            byteArrayOf(100, 64, 0, 1),
+            ByteArray(16).also { it[15] = 1 }, // ::1
+            ByteArray(16).also { it[0] = 0xFC.toByte(); it[15] = 1 } // fc00::1
+        )
+        for (ip in privateIps) {
+            val resolved = arrayOf(InetAddress.getByAddress("evil.example", ip))
+            assertTrue(runCatching {
+                validateRemoteP5Url(URL("https://evil.example/a.png")) { resolved }
+            }.isFailure)
+        }
     }
 
     @Test fun htmlModuleCssAndFolderReferencesImportWithoutRenamingOrSourceRewrites() {

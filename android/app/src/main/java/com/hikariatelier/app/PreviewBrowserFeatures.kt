@@ -166,7 +166,7 @@ internal class PreviewBrowserFeatures(
     }
 
     fun showFullscreen(view: View, callback: WebChromeClient.CustomViewCallback) {
-        if (closed || customDialog != null) { callback.onCustomViewHidden(); return }
+        if (closed || customDialog != null || !trusted(currentView())) { callback.onCustomViewHidden(); return }
         customCallback = callback
         val container = FrameLayout(activity).apply {
             setBackgroundColor(android.graphics.Color.BLACK)
@@ -182,7 +182,13 @@ internal class PreviewBrowserFeatures(
             val pending = customCallback.also { customCallback = null }
             pending?.onCustomViewHidden()
         }
-        dialog.show()
+        if (runCatching { dialog.show() }.isFailure) {
+            container.removeAllViews()
+            customDialog = null
+            val pending = customCallback.also { customCallback = null }
+            pending?.onCustomViewHidden()
+            return
+        }
         dialog.window?.let { window ->
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
             window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)

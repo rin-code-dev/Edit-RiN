@@ -84,6 +84,7 @@ internal class WorkDatabase(context: Context) : SQLiteOpenHelper(
         onCreate(db)
     }
 
+    @Synchronized
     fun syncWork(work: Work, documentFile: String = "") {
         val signature = workSignature(work, documentFile)
         val db = writableDatabase
@@ -97,6 +98,24 @@ internal class WorkDatabase(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    @Synchronized
+    fun deleteWorks(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val db = writableDatabase
+        db.beginTransactionNonExclusive()
+        try {
+            for (delId in ids) {
+                db.delete("works_meta", "id = ?", arrayOf(delId))
+                db.delete("works_fts", "work_id = ?", arrayOf(delId))
+            }
+            db.setTransactionSuccessful()
+            ids.forEach { lastSyncedSignatures.remove(it) }
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    @Synchronized
     fun syncAllWorks(works: List<Work>, fileMap: Map<String, String> = emptyMap()) {
         val db = writableDatabase
         db.beginTransactionNonExclusive()
@@ -181,7 +200,7 @@ internal class WorkDatabase(context: Context) : SQLiteOpenHelper(
 
         // 1. FTS4 MATCH query (prefix token search, fast)
         runCatching {
-            val ftsQuery = tokens.joinToString(" AND ") { "\"$it*\"" }
+            val ftsQuery = tokens.joinToString(" AND ") { "\"$it\"*" }
             readableDatabase.rawQuery(
                 "SELECT work_id FROM works_fts WHERE works_fts MATCH ?",
                 arrayOf(ftsQuery)

@@ -442,7 +442,7 @@ fun EditorColorPickerDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("R (赤)", style = MaterialTheme.typography.labelMedium)
+                            Text(text("R (赤)"), style = MaterialTheme.typography.labelMedium)
                             Text("$currentR", style = MaterialTheme.typography.labelSmall)
                         }
                         StudioSlider(
@@ -460,7 +460,7 @@ fun EditorColorPickerDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("G (緑)", style = MaterialTheme.typography.labelMedium)
+                            Text(text("G (緑)"), style = MaterialTheme.typography.labelMedium)
                             Text("$currentG", style = MaterialTheme.typography.labelSmall)
                         }
                         StudioSlider(
@@ -478,7 +478,7 @@ fun EditorColorPickerDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text("B (青)", style = MaterialTheme.typography.labelMedium)
+                            Text(text("B (青)"), style = MaterialTheme.typography.labelMedium)
                             Text("$currentB", style = MaterialTheme.typography.labelSmall)
                         }
                         StudioSlider(

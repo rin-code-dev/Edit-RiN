@@ -53,6 +53,13 @@
     const ctx={projection,env,ast,source:projection.source,names:new Set(),globalNames:new Set(),globalWrites:new Set(),functions:new Map(),declarations:new Map(),callbackAssignments:new Set(),records:[],parents:new WeakMap()};
     const programScope=projection.scopes.find(s=>s.kind==='program');
     for(const name of programScope?.names||[])ctx.globalNames.add(name);
+    ctx.identifierByStart=new Map();
+    ctx.nodeByRange=new Map();
+    for(const n of projection.nodes||[]){
+      if(n.kind==='identifier'&&!ctx.identifierByStart.has(n.start))ctx.identifierByStart.set(n.start,n);
+      const rk=n.start+':'+n.end;
+      if(!ctx.nodeByRange.has(rk))ctx.nodeByRange.set(rk,n);
+    }
     function declare(name,node,kind){if(!ctx.declarations.has(name))ctx.declarations.set(name,[]);ctx.declarations.get(name).push({node,kind});ctx.globalNames.add(name);}
     for(const node of ast.body){
       if(node.type==='FunctionDeclaration'&&node.id){declare(node.id.name,node,'function');if(!ctx.functions.has(node.id.name))ctx.functions.set(node.id.name,[]);ctx.functions.get(node.id.name).push(node);}
@@ -74,7 +81,7 @@
         const written=new Set();namesInPattern(lhs,written);
         for(const name of written){
           let identifier;walk(lhs,n=>{if(n.type==='Identifier'&&n.name===name)identifier=n;});
-          const projected=projection.nodes.find(n=>n.start===identifier?.start&&n.kind==='identifier');
+          const projected=identifier?ctx.identifierByStart.get(identifier.start):null;
           let owner=parent;while(owner&&!['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(owner.type))owner=ctx.parents.get(owner);
           const local=!projected&&owner?.body?.type==='BlockStatement'&&functionLocals(owner).has(name);
           if(!local&&(!projected||projected.bindingScopeId==null||projected.bindingScopeId===programScope?.id)){
@@ -121,7 +128,7 @@
     for(const name of names)if(ctx.globalNames.has(name)||ctx.globalWrites.has(name)||locals.has(name))fail('runtime_shadowed','The name '+name+' is defined by this work. Edit this custom code instead.');
   }
   function resourceVisible(ctx,name,fn){if(functionLocals(fn).has(name))fail('resource_shadowed','This function has a local '+name+'. Choose another event or edit it in code.',fn);}
-  function projectNode(ctx,astNode){return ctx.projection.nodes.find(n=>n.start===astNode?.start&&n.end===astNode?.end)?.id||null;}
+  function projectNode(ctx,astNode){return astNode?ctx.nodeByRange.get(astNode.start+':'+astNode.end)?.id||null:null;}
   function recognize(ctx,value,owner){
     let node=unwrap(value),awaited=false;
     if(node?.type==='AwaitExpression'){awaited=true;node=unwrap(node.argument);}
@@ -172,7 +179,7 @@
         const target=node.type==='UpdateExpression'?node.argument:node.left,names=new Set();namesInPattern(target,names);
         if(!names.has(resource.name))return;
         let identifier=null;walk(target,n=>{if(n.type==='Identifier'&&n.name===resource.name)identifier=n;});
-        const projected=identifier&&ctx.projection.nodes.find(n=>n.kind==='identifier'&&n.start===identifier.start);
+        const projected=identifier&&ctx.identifierByStart.get(identifier.start);
         if(projected?.bindingScopeId&&projected.bindingScopeId!==ctx.globalScopeId)return;
         if(!projected){let fn=ctx.parents.get(node);while(fn&&!['FunctionDeclaration','FunctionExpression','ArrowFunctionExpression'].includes(fn.type))fn=ctx.parents.get(fn);if(fn?.body?.type==='BlockStatement'&&functionLocals(fn).has(resource.name))return;}
         unsafe=true;

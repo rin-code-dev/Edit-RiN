@@ -20,10 +20,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontFamily
@@ -31,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.hikariatelier.app.ui.theme.AppThemeMode
+import com.hikariatelier.app.ui.theme.AtelierTheme
+import com.hikariatelier.app.ui.theme.atelierAtmosphere
 
 /** Layout inputs; persistence and editing commands stay in their owning ViewModels. */
 internal data class EditorWorkspaceState(
@@ -115,11 +119,19 @@ internal fun EditorWorkspaceLayout(
     actions: EditorWorkspaceActions,
     slots: EditorWorkspaceSlots,
     textTranslator: (String, Array<out Any?>) -> String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentInsets: PaddingValues = PaddingValues(0.dp),
+    drawAtmosphere: Boolean = true
 ) {
     val colors = MaterialTheme.colorScheme
+    val atelierColors = AtelierTheme.colors
     val hapticFeedback = LocalHapticFeedback.current
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val topInset = contentInsets.calculateTopPadding()
+    val bottomInset = contentInsets.calculateBottomPadding()
+    val startInset = contentInsets.calculateStartPadding(layoutDirection)
+    val endInset = contentInsets.calculateEndPadding(layoutDirection)
     // The editor owns a WebView. Moving between split/full/portrait layouts must
     // move its composition, rather than dispose it and create a new renderer.
     val currentEditor = rememberUpdatedState(slots.editor)
@@ -138,12 +150,14 @@ internal fun EditorWorkspaceLayout(
     Box(
         modifier
             .fillMaxSize()
-            .background(colors.background)
+            .then(if (drawAtmosphere) Modifier.atelierAtmosphere(colors.background, atelierColors) else Modifier)
             .imePadding()
             .onSizeChanged { if (it != rootSize) rootSize = it }
     ) {
-        val maxWidth = if (rootSize.width > 0) with(density) { rootSize.width.toDp() } else configuration.screenWidthDp.dp
-        val maxHeight = if (rootSize.height > 0) with(density) { rootSize.height.toDp() } else configuration.screenHeightDp.dp
+        val rawMaxWidth = if (rootSize.width > 0) with(density) { rootSize.width.toDp() } else configuration.screenWidthDp.dp
+        val rawMaxHeight = if (rootSize.height > 0) with(density) { rootSize.height.toDp() } else configuration.screenHeightDp.dp
+        val maxWidth = (rawMaxWidth - startInset - endInset).coerceAtLeast(0.dp)
+        val maxHeight = (rawMaxHeight - topInset - bottomInset).coerceAtLeast(0.dp)
         val containerMaxWidthDp = maxWidth.value
         val containerMaxHeightDp = maxHeight.value
         val hasVisibleCompletions = state.hasVisibleCompletions
@@ -174,29 +188,9 @@ internal fun EditorWorkspaceLayout(
         }
         val availablePreviewWidth = (maxWidth - 24.dp).value
 
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        listOf(
-                            colors.background,
-                            if (state.themeMode == AppThemeMode.DARK ||
-                                state.themeMode == AppThemeMode.SUMI ||
-                                state.themeMode == AppThemeMode.CUSTOM
-                            ) colors.background else colors.surface
-                        )
-                    )
-                )
+        Box(
+            modifier = Modifier.fillMaxSize()
         ) {
-            AnimatedVisibility(
-                visible = !state.isLandscape && !state.editorFocused && !isPortraitFullscreenOverlay,
-                enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
-                exit = fadeOut(tween(140)) + shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
-            ) {
-                slots.workBar()
-            }
-
             if (state.isLandscape) {
                 val galleryProgressProvider = state.galleryProgressProvider
                 val gallerySettled = state.gallerySettled
@@ -206,10 +200,15 @@ internal fun EditorWorkspaceLayout(
                     Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .onSizeChanged { size ->
-                            if (!galleryPresent) landscapeWorkspaceSize = size
-                        }
                 ) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(contentInsets)
+                            .onSizeChanged { size ->
+                                if (!galleryPresent) landscapeWorkspaceSize = size
+                            }
+                    ) {
                     val workspaceSize = if (galleryPresent && landscapeWorkspaceSize != IntSize.Zero) {
                         with(density) {
                             Modifier
@@ -415,17 +414,27 @@ internal fun EditorWorkspaceLayout(
                             (slots.pipPreview ?: slots.preview)(pipPreviewModifier)
                         }
                     }
+                    }
                     if (galleryPresent) {
                         Box(Modifier.matchParentSize().blockGalleryInput())
-                        Column(
-                            Modifier
-                                .matchParentSize()
-                                .graphicsLayer { alpha = galleryLayerAlpha(galleryProgressProvider()) }
-                                .background(colors.background)
-                                .then(if (!gallerySettled) Modifier.clearAndSetSemantics {} else Modifier)
+                        CompositionLocalProvider(
+                            LocalGalleryOverlayInsets provides GalleryOverlayInsets(
+                                topInset = topInset,
+                                bottomInset = bottomInset,
+                                startInset = startInset,
+                                endInset = endInset
+                            )
                         ) {
-                            slots.landscapeGalleryBar()
-                            slots.gallery(Modifier.fillMaxWidth().weight(1f))
+                            Column(
+                                Modifier
+                                    .matchParentSize()
+                                    .graphicsLayer { alpha = galleryLayerAlpha(galleryProgressProvider()) }
+                                    .atelierAtmosphere(colors.background, atelierColors)
+                                    .then(if (!gallerySettled) Modifier.clearAndSetSemantics {} else Modifier)
+                            ) {
+                                slots.landscapeGalleryBar()
+                                slots.gallery(Modifier.fillMaxWidth().weight(1f))
+                            }
                         }
                     }
                     slots.galleryPreview(Modifier.matchParentSize())
@@ -457,15 +466,47 @@ internal fun EditorWorkspaceLayout(
                 } else {
                     0.dp
                 }
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .clipToBounds()
-                        .onSizeChanged { size ->
-                            if (!galleryPresent) portraitBodySize = size
+                val topInsetPx = with(density) { topInset.roundToPx() }
+                val bottomInsetPx = with(density) { bottomInset.roundToPx() }
+                val startInsetPx = with(density) { startInset.roundToPx() }
+                val endInsetPx = with(density) { endInset.roundToPx() }
+                SubcomposeLayout(Modifier.fillMaxSize()) { constraints ->
+                    val contentWidth = (constraints.maxWidth - startInsetPx - endInsetPx).coerceAtLeast(0)
+                    val workBarPlaceables = subcompose("workBar") {
+                        AnimatedVisibility(
+                            visible = !state.editorFocused && !isPortraitFullscreenOverlay,
+                            enter = fadeIn(tween(180)) + expandVertically(tween(220, easing = FastOutSlowInEasing), expandFrom = Alignment.Top),
+                            exit = fadeOut(tween(140)) + shrinkVertically(tween(220, easing = FastOutSlowInEasing), shrinkTowards = Alignment.Top)
+                        ) {
+                            slots.workBar()
                         }
-                ) {
+                    }.map {
+                        it.measure(
+                            constraints.copy(
+                                minWidth = contentWidth,
+                                maxWidth = contentWidth,
+                                minHeight = 0
+                            )
+                        )
+                    }
+                    val workBarHeightPx = workBarPlaceables.maxOfOrNull { it.height } ?: 0
+                    val workBarHeightDp = with(density) { workBarHeightPx.toDp() }
+                    val bodyHeight = (constraints.maxHeight - topInsetPx - bottomInsetPx - workBarHeightPx).coerceAtLeast(0)
+                    val bodyConstraints = constraints.copy(
+                        minWidth = contentWidth,
+                        maxWidth = contentWidth,
+                        minHeight = bodyHeight,
+                        maxHeight = bodyHeight
+                    )
+                    val bodyPlaceables = subcompose("portraitBody") {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .clipToBounds()
+                                .onSizeChanged { size ->
+                                    if (!galleryPresent) portraitBodySize = size
+                                }
+                        ) {
                     val editorSize = if (galleryPresent && portraitBodySize != IntSize.Zero) {
                         with(density) {
                             Modifier
@@ -733,23 +774,54 @@ internal fun EditorWorkspaceLayout(
                             (slots.pipPreview ?: slots.preview)(pipPreviewModifier)
                         }
                     }
+                        }
+                    }.map { it.measure(bodyConstraints) }
 
-                    if (galleryPresent) {
-                        Box(Modifier.matchParentSize().blockGalleryInput())
-                        slots.gallery(
-                            Modifier
-                                .matchParentSize()
-                                .graphicsLayer { alpha = galleryLayerAlpha(galleryProgressProvider()) }
-                                .background(colors.background)
-                                .then(
-                                    if (!gallerySettled) Modifier.clearAndSetSemantics {}
-                                    else Modifier
-                                )
-                        )
+                    val fullConstraints = constraints.copy(minWidth = constraints.maxWidth, minHeight = constraints.maxHeight)
+                    val galleryPlaceables = if (galleryPresent) {
+                        subcompose("galleryLayer") {
+                            Box(Modifier.fillMaxSize()) {
+                                Box(Modifier.matchParentSize().blockGalleryInput())
+                                CompositionLocalProvider(
+                                    LocalGalleryOverlayInsets provides GalleryOverlayInsets(
+                                        topInset = topInset,
+                                        workBarHeight = workBarHeightDp,
+                                        bottomInset = bottomInset,
+                                        startInset = startInset,
+                                        endInset = endInset
+                                    )
+                                ) {
+                                    slots.gallery(
+                                        Modifier
+                                            .matchParentSize()
+                                            .graphicsLayer { alpha = galleryLayerAlpha(galleryProgressProvider()) }
+                                            .atelierAtmosphere(colors.background, atelierColors)
+                                            .then(
+                                                if (!gallerySettled) Modifier.clearAndSetSemantics {}
+                                                else Modifier
+                                            )
+                                    )
+                                }
+                                if (!gallerySettled) Box(Modifier.matchParentSize().blockGalleryInput())
+                            }
+                        }.map { it.measure(fullConstraints) }
+                    } else emptyList()
+
+                    val galleryPreviewPlaceables = subcompose("galleryPreview") {
+                        slots.galleryPreview(Modifier.fillMaxSize())
+                    }.map { it.measure(fullConstraints) }
+
+                    val previewChromePlaceables = subcompose("previewChrome") {
+                        slots.previewChrome(Modifier.fillMaxSize())
+                    }.map { it.measure(fullConstraints) }
+
+                    layout(constraints.maxWidth, constraints.maxHeight) {
+                        bodyPlaceables.forEach { it.placeRelative(startInsetPx, topInsetPx + workBarHeightPx) }
+                        galleryPlaceables.forEach { it.placeRelative(0, 0) }
+                        workBarPlaceables.forEach { it.placeRelative(startInsetPx, topInsetPx) }
+                        galleryPreviewPlaceables.forEach { it.placeRelative(0, 0) }
+                        previewChromePlaceables.forEach { it.placeRelative(0, 0) }
                     }
-                    slots.galleryPreview(Modifier.matchParentSize())
-                    slots.previewChrome(Modifier.matchParentSize())
-                    if (galleryPresent && !gallerySettled) Box(Modifier.matchParentSize().blockGalleryInput())
                 }
             }
         }

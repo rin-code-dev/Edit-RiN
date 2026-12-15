@@ -47,14 +47,15 @@ internal fun GalleryWorkDialogs(
                     Text(text("次の作品を削除します。削除後に「元に戻す」で取り消せます。"))
                     Spacer(Modifier.height(12.dp))
                     deleted.forEach { Text(it.title) }
-                    if (deleted.size >= works.size) {
+                    val userWorksCount = works.count { !it.isSample }
+                    if (deleted.size >= userWorksCount) {
                         Spacer(Modifier.height(12.dp))
                         Text(text("最後の1作品は削除できません"))
                     }
                 }
             },
             confirmButton = {
-                TextButton(enabled = !busy && deleted.size < works.size,
+                TextButton(enabled = !busy && deleted.size < works.count { !it.isSample },
                     onClick = { model.deleteGalleryWorks(deleted.map { it.id }.toSet()) }) { Text(text("削除")) }
             },
             dismissButton = {

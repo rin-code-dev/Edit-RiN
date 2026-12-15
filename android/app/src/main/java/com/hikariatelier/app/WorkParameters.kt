@@ -293,12 +293,14 @@ internal fun workParameters(sources: Map<String, String>): List<WorkParameter> =
     }
 }
 
+private val inlineParameterCommentRegex = Regex("""//\s*@(?:slider|int|color|toggle|choice|xy)\b""")
+
 /** Annotated constants are mutable only in the runtime copy; authored declarations stay intact. */
 internal fun prepareLiveParameterSource(source: String): String = source.split("\n").joinToString("\n") { line ->
     val match = inlineParameterRegex.matchEntire(line.trimEnd('\r'))
     if (match != null && workParameters(mapOf("sketch.js" to line)).isNotEmpty()) {
         val runtimeLine = line.replaceFirst(Regex("""^(\s*)const\b"""), "$1let")
-        val comment = runtimeLine.lastIndexOf("//")
+        val comment = inlineParameterCommentRegex.find(runtimeLine)?.range?.first ?: runtimeLine.lastIndexOf("//")
         val name = match.groupValues[1]
         val code = runtimeLine.substring(0, comment).trimEnd().removeSuffix(";")
         // A closure updates the actual binding even in modules or nested scopes. Keep line numbers.
@@ -649,4 +651,17 @@ internal fun interpolateWorkParameters(
         }
     }
     return result
+}
+
+internal fun formatNumberValue(v: Float, step: Float): String {
+    val stepStr = step.toString()
+    val decimals = if (stepStr.contains('.')) {
+        val frac = stepStr.substringAfter('.').trimEnd('0')
+        frac.length.coerceIn(0, 4)
+    } else 0
+    return if (decimals == 0) {
+        v.roundToInt().toString()
+    } else {
+        String.format(Locale.US, "%.${decimals}f", v)
+    }
 }

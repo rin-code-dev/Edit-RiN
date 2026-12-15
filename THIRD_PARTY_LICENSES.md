@@ -63,7 +63,11 @@ It is distributed under the GNU Lesser General Public License, version 2.1.
 ## Android runtime dependencies
 
 The application uses AndroidX / Jetpack Compose, Google Material Components,
-Kotlin and Kotlin coroutines, and their resolved runtime dependencies.
+Kotlin and Kotlin coroutines, ZXing Core (`com.google.zxing:core` 3.5.3,
+https://github.com/zxing/zxing) under the Apache License 2.0,
+Haze (`dev.chrisbanes.haze:haze` and `haze-blur` 2.2.0,
+https://github.com/chrisbanes/haze) under the Apache License 2.0, and their resolved
+runtime dependencies.
 Apache-2.0.txt is included under third_party/licenses.
 
 The build generates licenses/THIRD_PARTY_NOTICES.txt and licenses/DEPENDENCIES.txt

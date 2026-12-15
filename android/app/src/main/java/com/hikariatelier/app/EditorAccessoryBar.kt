@@ -95,7 +95,11 @@ internal fun formatScrubbedNumber(value: Double, decimals: Int): String {
 
 private val RIN_PARAMS_USAGE_REGEX = Regex("""\brinParams\.([A-Za-z][A-Za-z0-9_]*)$""")
 
-internal fun findUndeclaredRinParamAtCursor(text: String, selection: TextRange): String? {
+internal fun findUndeclaredRinParamAtCursor(
+    text: String,
+    selection: TextRange,
+    existingNames: Set<String>? = null
+): String? {
     if (!selection.collapsed) return null
     val cursor = selection.start.coerceIn(0, text.length)
     val lineStart = text.lastIndexOf('\n', (cursor - 1).coerceAtLeast(0)).let { if (it < 0) 0 else it + 1 }
@@ -104,6 +108,10 @@ internal fun findUndeclaredRinParamAtCursor(text: String, selection: TextRange):
     val name = match.groupValues[1]
     val nextChar = text.getOrNull(cursor)
     if (nextChar != null && (nextChar.isLetterOrDigit() || nextChar == '_' || nextChar == '$')) return null
+    if (existingNames != null) {
+        if (existingNames.size >= 16 || name in existingNames) return null
+        return name
+    }
     val existing = workParameters(mapOf("sketch.js" to text))
     if (existing.size >= 16 || existing.any { it.name == name }) return null
     return name
@@ -412,6 +420,7 @@ internal fun EditorAccessoryBar(
                                 }
                                 .pointerInput(scrubStepPx, gearStepPx) {
                                     var activeRange: IntRange? = null
+                                    var workingText = ""
                                     var currentVal = 0.0
                                     var baseStep = 1.0
                                     var baseDecimals = 0
@@ -420,8 +429,9 @@ internal fun EditorAccessoryBar(
                                     var accumulatedDy = 0f
                                     detectDragGestures(
                                         onDragStart = {
+                                            workingText = currentEditingValue.text
                                             val target = findNumberAtSelection(
-                                                currentEditingValue.text,
+                                                workingText,
                                                 currentEditingValue.selection
                                             )
                                             activeRange = target?.range
@@ -457,12 +467,13 @@ internal fun EditorAccessoryBar(
                                                 val effectiveDecimals = (baseDecimals - gearExponent).coerceIn(0, 4)
                                                 currentVal += deltaSteps * effectiveStep
                                                 val formatted = formatScrubbedNumber(currentVal, effectiveDecimals)
-                                                val latestText = currentEditingValue.text
+                                                val latestText = workingText
                                                 if (range.first >= 0 && range.last < latestText.length) {
                                                     val currentSlice = latestText.substring(range.first, range.last + 1)
                                                     if (currentSlice != formatted) {
                                                         val updatedText = latestText.replaceRange(range.first, range.last + 1, formatted)
                                                         val newEndExclusive = range.first + formatted.length
+                                                        workingText = updatedText
                                                         activeRange = range.first until newEndExclusive
                                                         currentOnApplyEdit(
                                                             TextFieldValue(updatedText, TextRange(newEndExclusive))
@@ -474,10 +485,12 @@ internal fun EditorAccessoryBar(
                                         },
                                         onDragEnd = {
                                             activeRange = null
+                                            workingText = ""
                                             activeGearLabel = null
                                         },
                                         onDragCancel = {
                                             activeRange = null
+                                            workingText = ""
                                             activeGearLabel = null
                                         }
                                     )
@@ -582,12 +595,13 @@ internal fun CompletionBar(
     visible: Boolean,
     codeFontFamily: FontFamily,
     colors: ColorScheme,
+    declaredParamNames: Set<String>? = null,
     textTranslator: (String, Array<out Any?>) -> String,
     onApplyCompletion: (TextFieldValue) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val undeclaredParam = remember(editingText, editingValue.selection) {
-        findUndeclaredRinParamAtCursor(editingText, editingValue.selection)
+    val undeclaredParam = remember(editingText, editingValue.selection, declaredParamNames) {
+        findUndeclaredRinParamAtCursor(editingText, editingValue.selection, declaredParamNames)
     }
 
     AnimatedVisibility(

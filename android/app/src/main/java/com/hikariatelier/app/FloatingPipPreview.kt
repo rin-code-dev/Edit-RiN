@@ -88,55 +88,151 @@ internal fun Modifier.sharePointerWithSiblings(isGhosted: Boolean): Modifier =
 
 internal val LocalPipGhosted = compositionLocalOf { false }
 
+private val AUTO_RUN_CONTROL_WORDS = setOf("if", "while", "for", "with", "switch", "catch")
+private val AUTO_RUN_EXPRESSION_WORDS = setOf("return", "throw", "case", "delete", "void", "typeof", "yield", "await", "in", "of", "else", "do")
+
 /**
- * Checks whether the current code has balanced delimiters and closed literals so Auto-Run
- * never triggers a jarring syntax error mid-typing.
+ * Checks whether the current code has balanced delimiters and closed literals (including JS regex
+ * and template interpolations) so Auto-Run never triggers a jarring syntax error mid-typing.
  */
 internal fun isCodeStructurallyReadyForAutoRun(source: String): Boolean {
     if (source.isBlank()) return false
-    var braces = 0
-    var parens = 0
-    var brackets = 0
     var i = 0
     val len = source.length
-    while (i < len) {
-        val c = source[i]
-        val next = source.getOrNull(i + 1)
-        when {
-            c == '/' && next == '/' -> {
-                i = source.indexOf('\n', i + 2).let { if (it < 0) len else it + 1 }
-            }
-            c == '/' && next == '*' -> {
-                val close = source.indexOf("*/", i + 2)
-                if (close < 0) return false
-                i = close + 2
-            }
-            c == '\'' || c == '"' || c == '`' -> {
-                val quote = c
-                i++
-                var closed = false
-                while (i < len) {
-                    if (source[i] == '\\') i += 2
-                    else if (source[i] == quote) {
+
+    fun scanRegex(): Boolean {
+        i++ // skip opening '/'
+        var characterClass = false
+        while (i < len) {
+            when (source[i]) {
+                '\\' -> i = (i + 2).coerceAtMost(len)
+                '[' -> { characterClass = true; i++ }
+                ']' -> { characterClass = false; i++ }
+                '/' -> {
+                    if (!characterClass) {
                         i++
-                        closed = true
-                        break
-                    } else if (quote != '`' && (source[i] == '\n' || source[i] == '\r')) {
-                        return false
-                    } else i++
+                        return true
+                    }
+                    i++
                 }
-                if (!closed) return false
+                '\n', '\r' -> return false
+                else -> i++
             }
-            c == '{' -> { braces++; i++ }
-            c == '}' -> { braces--; if (braces < 0) return false; i++ }
-            c == '(' -> { parens++; i++ }
-            c == ')' -> { parens--; if (parens < 0) return false; i++ }
-            c == '[' -> { brackets++; i++ }
-            c == ']' -> { brackets--; if (brackets < 0) return false; i++ }
-            else -> i++
         }
+        return false
     }
-    return braces == 0 && parens == 0 && brackets == 0
+
+    fun scanCode(interpolation: Boolean, depth: Int): Boolean {
+        if (depth > 64) return false
+        var braces = 0
+        var parens = 0
+        var brackets = 0
+        val controlParens = mutableListOf<Boolean>()
+        var expectsExpression = true
+        var controlParen = false
+
+        while (i < len) {
+            val c = source[i]
+            val next = source.getOrNull(i + 1)
+            when {
+                c.isWhitespace() -> i++
+                c == '/' && next == '/' -> {
+                    i = source.indexOf('\n', i + 2).let { if (it < 0) len else it + 1 }
+                }
+                c == '/' && next == '*' -> {
+                    val close = source.indexOf("*/", i + 2)
+                    if (close < 0) return false
+                    i = close + 2
+                }
+                c == '\'' || c == '"' -> {
+                    val quote = c
+                    i++
+                    var closed = false
+                    while (i < len) {
+                        if (source[i] == '\\') i += 2
+                        else if (source[i] == quote) {
+                            i++
+                            closed = true
+                            break
+                        } else if (source[i] == '\n' || source[i] == '\r') {
+                            return false
+                        } else i++
+                    }
+                    if (!closed) return false
+                    expectsExpression = false
+                }
+                c == '`' -> {
+                    i++
+                    var closed = false
+                    while (i < len) {
+                        val tc = source[i++]
+                        when {
+                            tc == '\\' -> i = (i + 1).coerceAtMost(len)
+                            tc == '`' -> {
+                                closed = true
+                                break
+                            }
+                            tc == '$' && source.getOrNull(i) == '{' -> {
+                                i++
+                                if (!scanCode(interpolation = true, depth = depth + 1)) return false
+                            }
+                        }
+                    }
+                    if (!closed) return false
+                    expectsExpression = false
+                }
+                c == '/' && expectsExpression -> {
+                    if (!scanRegex()) return false
+                    expectsExpression = false
+                }
+                c.isLetter() || c == '_' || c == '$' -> {
+                    val start = i++
+                    while (i < len && (source[i].isLetterOrDigit() || source[i] in "_$")) i++
+                    val word = source.substring(start, i)
+                    controlParen = word in AUTO_RUN_CONTROL_WORDS
+                    expectsExpression = word in AUTO_RUN_EXPRESSION_WORDS
+                }
+                c == '{' -> { braces++; i++; expectsExpression = true }
+                c == '}' -> {
+                    if (interpolation && braces == 0) {
+                        if (parens != 0 || brackets != 0) return false
+                        i++
+                        return true
+                    }
+                    braces--
+                    if (braces < 0) return false
+                    i++
+                    expectsExpression = true
+                }
+                c == '(' -> {
+                    parens++
+                    controlParens.add(controlParen)
+                    controlParen = false
+                    i++
+                    expectsExpression = true
+                }
+                c == ')' -> {
+                    parens--
+                    if (parens < 0) return false
+                    expectsExpression = controlParens.removeLastOrNull() ?: false
+                    i++
+                }
+                c == '[' -> { brackets++; i++; expectsExpression = true }
+                c == ']' -> {
+                    brackets--
+                    if (brackets < 0) return false
+                    i++
+                    expectsExpression = false
+                }
+                c.isDigit() -> { i++; expectsExpression = false }
+                (c == '+' || c == '-') && next == c -> { i += 2 }
+                else -> { i++; expectsExpression = c != '.' }
+            }
+        }
+        return !interpolation && braces == 0 && parens == 0 && brackets == 0
+    }
+
+    return scanCode(interpolation = false, depth = 0)
 }
 
 /**
@@ -149,13 +245,19 @@ internal fun AutoRunHotSwapEffect(
     editingText: String,
     previewHasChanges: Boolean,
     readOnly: Boolean,
+    consumeSuppressAutoRun: () -> Boolean = { false },
     onRunChanges: () -> Unit
 ) {
     val currentOnRun by rememberUpdatedState(onRunChanges)
+    val currentConsumeSuppress by rememberUpdatedState(consumeSuppressAutoRun)
     LaunchedEffect(enabled, editingText, previewHasChanges, readOnly) {
+        if (currentConsumeSuppress()) return@LaunchedEffect
         if (!enabled || readOnly || !previewHasChanges) return@LaunchedEffect
         delay(320L)
-        if (isCodeStructurallyReadyForAutoRun(editingText)) {
+        val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            isCodeStructurallyReadyForAutoRun(editingText)
+        }
+        if (ready) {
             currentOnRun()
         }
     }
@@ -446,31 +548,30 @@ internal fun FloatingPipPreviewHost(
         }
 
         val outerShape = RoundedCornerShape(12.dp)
-        Box(
-            modifier = Modifier
-                .offset {
-                    val liveCardW = animatedWidth.toPx()
-                    val liveCardH = animatedHeight.toPx()
-                    val liveMaxX = (containerSize.width.toFloat() - liveCardW - marginPx).coerceAtLeast(marginPx)
-                    val liveMaxY = (containerSize.height.toFloat() - liveCardH - marginPx).coerceAtLeast(marginPx)
-                    val dx = if (draggingActive) dragDx else releaseAnim.value.x
-                    val dy = if (draggingActive) dragDy else releaseAnim.value.y
-                    IntOffset(
-                        x = (currentAnimatedXState.value + dx).coerceIn(marginPx, liveMaxX).roundToInt(),
-                        y = (currentAnimatedYState.value + dy).coerceIn(marginPx, liveMaxY).roundToInt()
-                    )
-                }
-                .size(animatedWidth, animatedHeight)
-                .sharePointerWithSiblings(isGhosted)
-                .shadow(elevation = if (isGhosted) 0.dp else 4.dp, shape = outerShape, clip = false)
-                .clip(outerShape)
-                .background(if (isGhosted) Color.Transparent else colors.surface)
-                .border(
-                    width = 1.dp,
-                    color = if (isGhosted) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant,
-                    shape = outerShape
+        val pipFrameModifier = Modifier
+            .offset {
+                val liveCardW = animatedWidth.toPx()
+                val liveCardH = animatedHeight.toPx()
+                val liveMaxX = (containerSize.width.toFloat() - liveCardW - marginPx).coerceAtLeast(marginPx)
+                val liveMaxY = (containerSize.height.toFloat() - liveCardH - marginPx).coerceAtLeast(marginPx)
+                val dx = if (draggingActive) dragDx else releaseAnim.value.x
+                val dy = if (draggingActive) dragDy else releaseAnim.value.y
+                IntOffset(
+                    x = (currentAnimatedXState.value + dx).coerceIn(marginPx, liveMaxX).roundToInt(),
+                    y = (currentAnimatedYState.value + dy).coerceIn(marginPx, liveMaxY).roundToInt()
                 )
-        ) {
+            }
+            .size(animatedWidth, animatedHeight)
+            .sharePointerWithSiblings(isGhosted)
+            .shadow(elevation = if (isGhosted) 0.dp else 4.dp, shape = outerShape, clip = false)
+            .clip(outerShape)
+            .background(if (isGhosted) Color.Transparent else colors.surface)
+            .border(
+                width = 1.dp,
+                color = if (isGhosted) colors.primary.copy(alpha = 0.55f) else colors.outlineVariant,
+                shape = outerShape
+            )
+        Box(modifier = pipFrameModifier) {
             Column(Modifier.fillMaxSize()) {
                 // Flat Header Bar with 4 Unified Vector Buttons
                 Row(

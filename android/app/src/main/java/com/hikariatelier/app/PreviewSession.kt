@@ -77,6 +77,7 @@ internal class PreviewSession {
     @Volatile private var current = PreparedPreviewRun(PreviewAssets("initial", emptyMap()), null, "",
         P5_VERSION_CURRENT, false, "{}", "{}", "{}", emptyList())
 
+    private val lock = Any()
     val assets get() = current.assets
     val workId get() = current.workId
     val sketchCode get() = current.sketchCode
@@ -90,10 +91,10 @@ internal class PreviewSession {
 
     fun request(token: String) { requestedToken = token }
     fun isRequested(token: String) = requestedToken == token
-    fun publish(run: PreparedPreviewRun): Boolean {
+    fun publish(run: PreparedPreviewRun): Boolean = synchronized(lock) {
         if (run.assets.token != requestedToken) return false
         current = run
-        return true
+        true
     }
     fun snapshotFor(token: String): PreparedPreviewRun? = current.takeIf {
         token != "initial" && token == requestedToken && token == it.assets.token
@@ -101,7 +102,7 @@ internal class PreviewSession {
     fun isCurrent(token: String) = snapshotFor(token) != null
     fun invalidate() { requestedToken = "" }
 
-    fun updateAsset(name: String, asset: ProjectAsset) {
+    fun updateAsset(name: String, asset: ProjectAsset) = synchronized(lock) {
         val currentAssets = current.assets
         val updatedMap = currentAssets.assets.toMutableMap()
         val cleanName = name.removePrefix("assets/")
@@ -110,7 +111,7 @@ internal class PreviewSession {
         current = current.copy(assets = currentAssets.copy(assets = updatedMap))
     }
 
-    fun updateVirtualFile(path: String, content: String) {
+    fun updateVirtualFile(path: String, content: String) = synchronized(lock) {
         val currentAssets = current.assets
         val updatedMap = currentAssets.virtualFiles.toMutableMap()
         val cleanPath = path.removePrefix("assets/")

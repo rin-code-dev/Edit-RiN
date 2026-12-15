@@ -33,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -66,7 +67,7 @@ internal fun PreviewOverlayButton(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.requiredSize(40.dp),
+        modifier = modifier.requiredSize(40.dp).atelierPressScale(),
         shape = RoundedCornerShape(11.dp),
         color = if (active) {
             colors.errorContainer.copy(alpha = 0.96f)
@@ -124,6 +125,7 @@ internal fun PreviewActionsToggleButton(
         modifier = modifier
             .height(if (isLandscape) 34.dp else if (borderless) 30.dp else 36.dp)
             .widthIn(min = if (isLandscape) 34.dp else 36.dp)
+            .atelierPressScale()
             .clip(shape)
             .background(backgroundColor)
             .then(
@@ -202,28 +204,39 @@ internal fun PreviewActionsTray(
                 destructive: Boolean = false,
                 onClick: () -> Unit
             ) {
-                val chipBg = when {
-                    destructive -> colors.errorContainer.copy(alpha = 0.85f)
-                    active -> colors.primary.copy(alpha = 0.14f)
-                    else -> colors.surface
-                }
-                val chipContent = when {
-                    destructive -> colors.onErrorContainer
-                    active -> colors.primary
-                    else -> colors.onSurface
-                }
+                val chipBg by animateColorAsState(
+                    targetValue = when {
+                        destructive -> colors.errorContainer.copy(alpha = 0.85f)
+                        active -> colors.primary.copy(alpha = 0.14f)
+                        else -> colors.surfaceContainerLow
+                    },
+                    animationSpec = tween(ATELIER_EXIT_MS),
+                    label = "actionChipBg"
+                )
+                val chipContent by animateColorAsState(
+                    targetValue = when {
+                        destructive -> colors.onErrorContainer
+                        active -> colors.primary
+                        else -> colors.onSurface
+                    },
+                    animationSpec = tween(ATELIER_EXIT_MS),
+                    label = "actionChipContent"
+                )
+                val chipBorder by animateColorAsState(
+                    targetValue = when {
+                        destructive -> colors.error
+                        active -> colors.primary
+                        else -> colors.outlineVariant
+                    },
+                    animationSpec = tween(ATELIER_EXIT_MS),
+                    label = "actionChipBorder"
+                )
                 Surface(
                     onClick = onClick,
+                    modifier = Modifier.atelierPressScale(),
                     shape = UNIT_COMPACT_CONTROL_SHAPE,
                     color = chipBg,
-                    border = BorderStroke(
-                        UNIT_BORDER_WIDTH,
-                        when {
-                            destructive -> colors.error
-                            active -> colors.primary
-                            else -> colors.outlineVariant
-                        }
-                    )
+                    border = BorderStroke(UNIT_BORDER_WIDTH, chipBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -232,7 +245,7 @@ internal fun PreviewActionsTray(
                     ) {
                         Icon(
                             painter = painterResource(iconRes),
-                            contentDescription = label,
+                            contentDescription = null,
                             tint = chipContent,
                             modifier = Modifier.size(16.dp)
                         )
@@ -326,6 +339,8 @@ internal fun RunStatusControls(
     fun uiText(source: String, vararg arguments: Any?): String = textTranslator(source, arguments)
 
     val haptic = LocalHapticFeedback.current
+    val reducedMotion = rememberReducedMotionEnabled()
+    val isLiveRunning = !isPaused && !isError && !hasPendingChanges
     val dotColor by animateColorAsState(
         when {
             hasPendingChanges -> colors.tertiary
@@ -336,6 +351,19 @@ internal fun RunStatusControls(
         tween(200),
         label = "runBarStatusDot"
     )
+    val pulseAlpha = if (isLiveRunning && !reducedMotion) {
+        val infiniteTransition = rememberInfiniteTransition(label = "runPulse")
+        val alpha by infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.38f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "runPulseAlpha"
+        )
+        alpha
+    } else 1f
 
     Row(
         modifier = modifier
@@ -355,32 +383,47 @@ internal fun RunStatusControls(
             modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(dotColor)
+                .background(dotColor.copy(alpha = pulseAlpha))
         )
         Spacer(Modifier.width(5.dp))
-        Text(
-            text = when {
-                hasPendingChanges -> uiText("未反映")
-                isError -> "ERR"
-                isPaused -> "PAUSE"
-                else -> "RUN"
+        val statusText = when {
+            hasPendingChanges -> uiText("未反映")
+            isError -> "ERR"
+            isPaused -> "PAUSE"
+            else -> "RUN"
+        }
+        AnimatedContent(
+            targetState = statusText,
+            transitionSpec = {
+                if (reducedMotion) {
+                    fadeIn(tween(150)) togetherWith fadeOut(tween(100))
+                } else {
+                    (fadeIn(tween(180)) + slideInVertically { it / 3 }) togetherWith
+                        (fadeOut(tween(120)) + slideOutVertically { -it / 3 })
+                }
             },
-            fontSize = 10.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = if (hasPendingChanges) colors.tertiary else if (isError) colors.error else colors.onSurfaceVariant,
-            modifier = if (hasPendingChanges) Modifier
-                .clip(RoundedCornerShape(6.dp))
-                .clickable(onClickLabel = uiText("変更を実行"), onClick = onReload)
-                .padding(horizontal = 3.dp, vertical = 1.dp)
-                .semantics { contentDescription = uiText("変更未反映") }
-                else Modifier,
-            maxLines = 1,
-            letterSpacing = 0.6.sp
-        )
+            label = "runStatusText"
+        ) { label ->
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (hasPendingChanges) colors.tertiary else if (isError) colors.error else colors.onSurfaceVariant,
+                modifier = if (hasPendingChanges) Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClickLabel = uiText("変更を実行"), onClick = onReload)
+                    .padding(horizontal = 3.dp, vertical = 1.dp)
+                    .semantics { contentDescription = uiText("変更未反映") }
+                    else Modifier,
+                maxLines = 1,
+                letterSpacing = 0.6.sp
+            )
+        }
         Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
                 .size(buttonSize)
+                .atelierPressScale()
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -389,18 +432,33 @@ internal fun RunStatusControls(
                 .semantics { contentDescription = uiText(if (isPaused) "再生" else "一時停止") },
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                painter = painterResource(if (isPaused) R.drawable.ic_play else R.drawable.ic_pause),
-                contentDescription = null,
-                tint = colors.onSurface,
-                modifier = Modifier.size(iconSize)
-            )
+            AnimatedContent(
+                targetState = isPaused,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        fadeIn(tween(150)) togetherWith fadeOut(tween(100))
+                    } else {
+                        (fadeIn(tween(ATELIER_ICON_SWAP_MS, easing = FastOutSlowInEasing)) +
+                            scaleIn(initialScale = 0.25f, animationSpec = atelierSpring())) togetherWith
+                            (fadeOut(tween(ATELIER_EXIT_MS)) + scaleOut(targetScale = 0.7f, animationSpec = tween(ATELIER_EXIT_MS)))
+                    }
+                },
+                label = "playPauseIconSwap"
+            ) { paused ->
+                Icon(
+                    painter = painterResource(if (paused) R.drawable.ic_play else R.drawable.ic_pause),
+                    contentDescription = null,
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
         }
         if (isPaused && onStepFrame != null) {
             Box(
                 modifier = Modifier
                     .height(buttonSize)
                     .widthIn(min = buttonSize)
+                    .atelierPressScale()
                     .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = {
                         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -422,6 +480,7 @@ internal fun RunStatusControls(
         Box(
             modifier = Modifier
                 .size(buttonSize)
+                .atelierPressScale()
                 .clip(RoundedCornerShape(8.dp))
                 .clickable(onClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -461,6 +520,7 @@ internal fun ConsoleButton(
         modifier = modifier
             .height(if (borderless) 30.dp else height)
             .widthIn(min = minWidth)
+            .atelierPressScale()
             .clip(shape)
             .background(backgroundColor)
             .then(
@@ -529,6 +589,7 @@ internal fun ParameterButton(
         modifier = modifier
             .height(if (borderless) 30.dp else height)
             .widthIn(min = minWidth)
+            .atelierPressScale()
             .clip(shape)
             .background(backgroundColor)
             .then(
@@ -591,7 +652,7 @@ internal fun SaveRestoreControls(
                 label = uiText("履歴"),
                 onClick = { historyExpanded = true },
                 shape = UNIT_COMPACT_CONTROL_SHAPE,
-                modifier = Modifier.size(buttonSize)
+                modifier = Modifier.size(buttonSize).atelierPressScale()
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_history),
@@ -626,7 +687,7 @@ internal fun SaveRestoreControls(
                     onSave()
                 },
                 shape = UNIT_COMPACT_CONTROL_SHAPE,
-                modifier = Modifier.size(buttonSize)
+                modifier = Modifier.size(buttonSize).atelierPressScale()
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_save),
@@ -1046,82 +1107,85 @@ internal fun LandscapeSplitDivider(
     modifier: Modifier = Modifier
 ) {
     if (showResizeHandles) {
-        Box(
-            modifier = modifier
-                .width(18.dp)
-                .fillMaxHeight()
-                .pointerInput(landscapeEditorOnLeft) {
-                    var accumulated = 0f
-                    var splitIndex = 1
-                    val threshold = 44.dp.toPx()
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            accumulated = 0f
-                            splitIndex = LANDSCAPE_PREVIEW_SPLITS
-                                .indices
-                                .minByOrNull { index ->
-                                    kotlin.math.abs(
-                                        LANDSCAPE_PREVIEW_SPLITS[index] - currentFraction
-                                    )
-                                } ?: 1
-                            onLabelVisibilityChanged(true)
-                        },
-                        onDragEnd = {
-                            onLabelVisibilityChanged(false)
-                        },
-                        onDragCancel = {
-                            onLabelVisibilityChanged(false)
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            accumulated += dragAmount
-                            if (kotlin.math.abs(accumulated) >= threshold) {
-                                val step = if (accumulated > 0f) 1 else -1
-                                val delta = if (landscapeEditorOnLeft) -step else step
-                                val nextIndex = (
-                                    splitIndex + delta
-                                ).coerceIn(0, LANDSCAPE_PREVIEW_SPLITS.lastIndex)
-                                if (nextIndex != splitIndex) {
-                                    splitIndex = nextIndex
-                                    onSplitChanged(LANDSCAPE_PREVIEW_SPLITS[splitIndex])
-                                    hapticFeedback.performHapticFeedback(
-                                        HapticFeedbackType.LongPress
-                                    )
-                                }
-                                accumulated = 0f
+    val latestFraction by rememberUpdatedState(currentFraction)
+    val latestOnSplitChanged by rememberUpdatedState(onSplitChanged)
+    val latestOnLabelVisibilityChanged by rememberUpdatedState(onLabelVisibilityChanged)
+    Box(
+        modifier = modifier
+            .width(18.dp)
+            .fillMaxHeight()
+            .pointerInput(landscapeEditorOnLeft) {
+                var accumulated = 0f
+                var splitIndex = 1
+                val threshold = 44.dp.toPx()
+                detectHorizontalDragGestures(
+                    onDragStart = {
+                        accumulated = 0f
+                        splitIndex = LANDSCAPE_PREVIEW_SPLITS
+                            .indices
+                            .minByOrNull { index ->
+                                kotlin.math.abs(
+                                    LANDSCAPE_PREVIEW_SPLITS[index] - latestFraction
+                                )
+                            } ?: 1
+                        latestOnLabelVisibilityChanged(true)
+                    },
+                    onDragEnd = {
+                        latestOnLabelVisibilityChanged(false)
+                    },
+                    onDragCancel = {
+                        latestOnLabelVisibilityChanged(false)
+                    },
+                    onHorizontalDrag = { change, dragAmount ->
+                        change.consume()
+                        accumulated += dragAmount
+                        if (kotlin.math.abs(accumulated) >= threshold) {
+                            val step = if (accumulated > 0f) 1 else -1
+                            val delta = if (landscapeEditorOnLeft) -step else step
+                            val nextIndex = (
+                                splitIndex + delta
+                            ).coerceIn(0, LANDSCAPE_PREVIEW_SPLITS.lastIndex)
+                            if (nextIndex != splitIndex) {
+                                splitIndex = nextIndex
+                                latestOnSplitChanged(LANDSCAPE_PREVIEW_SPLITS[splitIndex])
+                                hapticFeedback.performHapticFeedback(
+                                    HapticFeedbackType.LongPress
+                                )
                             }
+                            accumulated = 0f
                         }
-                    )
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures(
-                        onDoubleTap = {
-                            onSplitChanged(0.5f)
-                            hapticFeedback.performHapticFeedback(
-                                HapticFeedbackType.LongPress
-                            )
-                        }
-                    )
-                }
-                .semantics {
-                    contentDescription = textTranslator("プレビューとエディターの分割を調整", emptyArray())
-                    customActions = listOf(
-                        CustomAccessibilityAction(textTranslator("プレビューを広げる", emptyArray())) {
-                            val index = LANDSCAPE_PREVIEW_SPLITS.indices.minByOrNull { kotlin.math.abs(LANDSCAPE_PREVIEW_SPLITS[it] - landscapePreviewFraction) } ?: 1
-                            val next = LANDSCAPE_PREVIEW_SPLITS[(index + 1).coerceIn(0, 2)]
-                            onSplitChanged(next)
-                            true
-                        },
-                        CustomAccessibilityAction(textTranslator("エディターを広げる", emptyArray())) {
-                            val index = LANDSCAPE_PREVIEW_SPLITS.indices.minByOrNull { kotlin.math.abs(LANDSCAPE_PREVIEW_SPLITS[it] - landscapePreviewFraction) } ?: 1
-                            val next = LANDSCAPE_PREVIEW_SPLITS[(index - 1).coerceIn(0, 2)]
-                            onSplitChanged(next)
-                            true
-                        }
-                    )
-                },
-            contentAlignment = Alignment.Center
-        ) {
+                    }
+                )
+            }
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = {
+                        latestOnSplitChanged(0.5f)
+                        hapticFeedback.performHapticFeedback(
+                            HapticFeedbackType.LongPress
+                        )
+                    }
+                )
+            }
+            .semantics {
+                contentDescription = textTranslator("プレビューとエディターの分割を調整", emptyArray())
+                customActions = listOf(
+                    CustomAccessibilityAction(textTranslator("プレビューを広げる", emptyArray())) {
+                        val index = LANDSCAPE_PREVIEW_SPLITS.indices.minByOrNull { kotlin.math.abs(LANDSCAPE_PREVIEW_SPLITS[it] - latestFraction) } ?: 1
+                        val next = LANDSCAPE_PREVIEW_SPLITS[(index + 1).coerceIn(0, 2)]
+                        latestOnSplitChanged(next)
+                        true
+                    },
+                    CustomAccessibilityAction(textTranslator("エディターを広げる", emptyArray())) {
+                        val index = LANDSCAPE_PREVIEW_SPLITS.indices.minByOrNull { kotlin.math.abs(LANDSCAPE_PREVIEW_SPLITS[it] - latestFraction) } ?: 1
+                        val next = LANDSCAPE_PREVIEW_SPLITS[(index - 1).coerceIn(0, 2)]
+                        latestOnSplitChanged(next)
+                        true
+                    }
+                )
+            },
+        contentAlignment = Alignment.Center
+    ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center

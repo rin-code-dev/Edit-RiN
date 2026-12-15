@@ -99,6 +99,7 @@ internal fun EditorWorkDialogs(
             revisions = activeWork?.revisions.orEmpty(),
             snapshots = currentSnapshots,
             currentCode = editorText,
+            currentContent = currentContent,
             initialFilter = historyFilter,
             loading = snapshotsLoading,
             busy = snapshotBusy || assetBusy || sessionViewModel.snapshotRestoring,

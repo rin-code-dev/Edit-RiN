@@ -12,10 +12,11 @@ internal class EditorHighlightCache {
         private set
 
     fun highlight(input: AnnotatedString, completed: AnnotatedString? = null,
-                  shared: EditorDocumentChange? = null): AnnotatedString {
+                  shared: EditorDocumentChange? = null,
+                  completedBlocks: List<AnnotatedString>? = null): AnnotatedString {
         val previous = displayed
         if (completed != null && completed.text == input.text) {
-            if (completed !== previous) blocks = highlightBlocks(completed)
+            if (completed !== previous) blocks = completedBlocks ?: highlightBlocks(completed)
             displayed = completed
             return completed
         }
@@ -59,7 +60,7 @@ internal class EditorHighlightCache {
 }
 
 /** Partition once; subsequent edits reuse unaffected text/style blocks rather than slicing all spans. */
-private fun highlightBlocks(text: AnnotatedString): List<AnnotatedString> {
+internal fun highlightBlocks(text: AnnotatedString): List<AnnotatedString> {
     if (text.length <= 2048) return listOf(text)
     val count = (text.length + 2047) / 2048
     val styles = List(count) { mutableListOf<AnnotatedString.Range<SpanStyle>>() }

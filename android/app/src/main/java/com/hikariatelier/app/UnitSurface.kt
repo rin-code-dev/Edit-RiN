@@ -2,6 +2,7 @@ package com.hikariatelier.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -139,24 +140,26 @@ internal fun UnitModal(
                 ),
             contentAlignment = Alignment.Center
         ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = maxWidth)
-                    .fillMaxWidth()
-                    .heightIn(max = maxHeight)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) {},
-                shape = if (minimal) RoundedCornerShape(12.dp) else UNIT_SHAPE,
-                color = colors.surface,
-                contentColor = colors.onSurface,
-                border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant),
-                tonalElevation = 0.dp,
-                shadowElevation = 0.dp
-            ) {
-                Column(Modifier.fillMaxWidth()) {
-                    content()
+            AtelierModalReveal {
+                Surface(
+                    modifier = Modifier
+                        .widthIn(max = maxWidth)
+                        .fillMaxWidth()
+                        .heightIn(max = maxHeight)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {},
+                    shape = if (minimal) RoundedCornerShape(12.dp) else UNIT_SHAPE,
+                    color = colors.surfaceContainerLow,
+                    contentColor = colors.onSurface,
+                    border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.85f)),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 6.dp
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        content()
+                    }
                 }
             }
         }
@@ -182,17 +185,18 @@ internal fun UnitAlertDialog(
         onDismissRequest = onDismissRequest,
         properties = properties
     ) {
-        Surface(
-            modifier = modifier
-                .widthIn(min = 280.dp, max = 560.dp)
-                .fillMaxWidth(),
-            shape = UNIT_SHAPE,
-            color = colors.surface,
-            contentColor = colors.onSurface,
-            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant),
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp
-        ) {
+        AtelierModalReveal {
+            Surface(
+                modifier = modifier
+                    .widthIn(min = 280.dp, max = 560.dp)
+                    .fillMaxWidth(),
+                shape = UNIT_SHAPE,
+                color = colors.surfaceContainerLow,
+                contentColor = colors.onSurface,
+                border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.85f)),
+                tonalElevation = 0.dp,
+                shadowElevation = 6.dp
+            ) {
             Column(Modifier.padding(24.dp)) {
                 if (icon != null || title != null) {
                     Row(
@@ -242,6 +246,7 @@ internal fun UnitAlertDialog(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -264,10 +269,10 @@ internal fun UnitDropdownMenu(
         offset = offset,
         scrollState = scrollState,
         shape = UNIT_CARD_SHAPE,
-        containerColor = colors.surfaceContainerLow,
+        containerColor = colors.surfaceContainer,
         tonalElevation = 0.dp,
-        shadowElevation = 2.dp,
-        border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant),
+        shadowElevation = 4.dp,
+        border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.85f)),
         content = content
     )
 }

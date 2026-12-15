@@ -14,6 +14,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /** Downloads only to a private staging file; an incomplete file is never offered to Android. */
+internal fun isAllowedUpdateDownloadUrl(url: URL): Boolean =
+    url.protocol == "https" && url.userInfo == null && url.port == -1 &&
+        url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+
 internal class UpdateApkRepository(private val context: Context) {
     private val directory get() = File(context.cacheDir, "app-updates")
 
@@ -28,8 +32,7 @@ internal class UpdateApkRepository(private val context: Context) {
             var url = URL(asset.url)
             // GitHub redirects release downloads to its asset CDN. Reject cleartext/other hosts.
             for (attempt in 0..5) {
-                check(url.protocol == "https" && url.userInfo == null && url.port == -1 &&
-                    url.host in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"))
+                check(isAllowedUpdateDownloadUrl(url))
                 connection = url.openConnection() as HttpURLConnection
                 connection.connectTimeout = 10000
                 connection.readTimeout = 10000

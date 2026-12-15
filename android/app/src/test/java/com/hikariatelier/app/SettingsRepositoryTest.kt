@@ -123,6 +123,18 @@ class SettingsRepositoryTest {
         assertEquals(AppThemeMode.SUMI,
             SettingsUiState().restoredFromBackup(JSONObject(state.toBackupJson())).themeMode)
     }
+    @Test fun kinariAndAuroraSelectionsSurvivePreferencesAndBackup() {
+        val repository = SettingsRepository(Preferences())
+        for (mode in listOf(AppThemeMode.KINARI, AppThemeMode.AURORA)) {
+            val state = SettingsUiState(themeMode = mode)
+            repository.save(state)
+            assertEquals(mode, repository.load().themeMode)
+            assertEquals(
+                mode,
+                SettingsUiState().restoredFromBackup(JSONObject(state.toBackupJson())).themeMode
+            )
+        }
+    }
     @Test fun authorNameIsLoadedFromTheExistingPreferenceKey() {
         val prefs = Preferences().apply { values["setting_share_card_author"] = "RiN" }
         val vm = SettingsViewModel(SettingsRepository(prefs))

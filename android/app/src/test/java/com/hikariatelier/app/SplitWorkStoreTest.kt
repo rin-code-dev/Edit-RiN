@@ -480,4 +480,28 @@ class SplitWorkStoreTest {
         assertTrue(docs.files.containsKey(created))
     }
 
+    @Test fun backupRecoveryFailedCommitDoesNotInduceFalseConflictOnRetry() {
+        val docs = Documents()
+        val initial = works()
+        val writer = SplitWorkStore(docs)
+        assertTrue(writer.save(initial, "a"))
+        assertTrue(writer.save(initial.map(::snapshotWork).also { it.last().code = "second generation" }, "a"))
+        docs.files["index.json"] = "corrupt index"
+        val store = SplitWorkStore(docs)
+        val loaded = store.load()!!
+        assertTrue(store.recovered)
+
+        var failOnce = true
+        docs.failRename = { from, to ->
+            if (failOnce && from == "index.json.pending" && to == "index.json") {
+                failOnce = false
+                true
+            } else false
+        }
+        val edited = loaded.works.map(::snapshotWork).also { it.first().code = "after backup" }
+        assertEquals(WorkSaveResult.Failed, store.saveResult(edited, "a"))
+        assertEquals(WorkSaveResult.Saved, store.saveResult(edited, "a"))
+        assertEquals("after backup", SplitWorkStore(docs).load()!!.works.first().code)
+    }
+
 }

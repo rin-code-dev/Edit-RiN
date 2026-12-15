@@ -29,7 +29,9 @@ enum class AppThemeMode {
     SYSTEM,
     DARK,
     LIGHT,
+    KINARI,
     SUMI,
+    AURORA,
     CUSTOM
 }
 
@@ -49,6 +51,18 @@ data class CodeSyntaxPalette(
 )
 
 internal val LightSyntaxPalette = CodeSyntaxPalette(
+    keyword = Color(0xFF6A3D9A),
+    function = Color(0xFF14687A),
+    shaderType = Color(0xFF1D568C),
+    shaderBuiltin = Color(0xFF14685E),
+    preprocessor = Color(0xFF8A5210),
+    string = Color(0xFF236634),
+    number = Color(0xFFA63E26),
+    comment = Color(0xFF5D626B),
+    errorLineBackground = Color(0x22BA1A1A)
+)
+
+internal val KinariSyntaxPalette = CodeSyntaxPalette(
     keyword = Color(0xFF6A3D9A),
     function = Color(0xFF1A5A7A),
     shaderType = Color(0xFF28558A),
@@ -84,6 +98,18 @@ internal val DarkSyntaxPalette = CodeSyntaxPalette(
     errorLineBackground = Color(0x385A1A1A)
 )
 
+internal val AuroraSyntaxPalette = CodeSyntaxPalette(
+    keyword = Color(0xFFC4B5FD),
+    function = Color(0xFF7DD3FC),
+    shaderType = Color(0xFF67E8F9),
+    shaderBuiltin = Color(0xFF6EE7B7),
+    preprocessor = Color(0xFFFCD34D),
+    string = Color(0xFFA7F3D0),
+    number = Color(0xFFFDA4AF),
+    comment = Color(0xFF94A3B8),
+    errorLineBackground = Color(0x38691923)
+)
+
 fun defaultSyntaxPalette(dark: Boolean): CodeSyntaxPalette =
     if (dark) DarkSyntaxPalette else LightSyntaxPalette
 
@@ -111,13 +137,17 @@ fun codeSyntaxPalette(
 ): CodeSyntaxPalette {
     val base = when (themeMode) {
         AppThemeMode.SUMI -> SumiSyntaxPalette
+        AppThemeMode.AURORA -> AuroraSyntaxPalette
+        AppThemeMode.KINARI -> KinariSyntaxPalette
         AppThemeMode.LIGHT -> LightSyntaxPalette
         AppThemeMode.DARK -> DarkSyntaxPalette
         AppThemeMode.SYSTEM, AppThemeMode.CUSTOM -> {
             if (dark) {
                 if (surfaceColor != Color.Unspecified && surfaceColor.luminance() > 0.025f) SumiSyntaxPalette
                 else DarkSyntaxPalette
-            } else LightSyntaxPalette
+            } else {
+                LightSyntaxPalette
+            }
         }
     }
     if (themeMode != AppThemeMode.CUSTOM || surfaceColor == Color.Unspecified) return base
@@ -214,6 +244,45 @@ internal val SumiColorScheme = darkColorScheme(
 )
 
 internal val LightColorScheme = lightColorScheme(
+    primary = Color(0xFF14687A),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDFF0F3),
+    onPrimaryContainer = Color(0xFF0A3640),
+    secondary = Color(0xFF4B5960),
+    onSecondary = Color(0xFFFFFFFF),
+    secondaryContainer = Color(0xFFE4ECEE),
+    onSecondaryContainer = Color(0xFF1B2930),
+    tertiary = Color(0xFF8A5A12),
+    onTertiary = Color(0xFFFFFFFF),
+    tertiaryContainer = Color(0xFFFDE6B8),
+    onTertiaryContainer = Color(0xFF382200),
+    background = Color(0xFFF6F6F8),
+    onBackground = Color(0xFF111113),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF111113),
+    surfaceVariant = Color(0xFFEAECEF),
+    onSurfaceVariant = Color(0xFF55585E),
+    surfaceTint = Color(0xFF14687A),
+    surfaceDim = Color(0xFFE3E5E9),
+    surfaceBright = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFF6F6F8),
+    surfaceContainer = Color(0xFFF0F2F5),
+    surfaceContainerHigh = Color(0xFFEAECEF),
+    surfaceContainerHighest = Color(0xFFE3E6EA),
+    inverseSurface = Color(0xFF181B1F),
+    inverseOnSurface = Color(0xFFF4F6F8),
+    inversePrimary = Color(0xFF79CFE0),
+    outline = Color(0xFF747880),
+    outlineVariant = Color(0xFFD6D9DF),
+    error = Color(0xFFBA1A1A),
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFFDAD6),
+    onErrorContainer = Color(0xFF410002),
+    scrim = Color(0xFF000000)
+)
+
+internal val KinariColorScheme = lightColorScheme(
     primary = Color(0xFF9F4029),
     onPrimary = Color(0xFFFFF9F1),
     primaryContainer = Color(0xFFF5D8CA),
@@ -249,6 +318,45 @@ internal val LightColorScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF),
     errorContainer = Color(0xFFFFDAD6),
     onErrorContainer = Color(0xFF410002),
+    scrim = Color(0xFF000000)
+)
+
+internal val AuroraColorScheme = darkColorScheme(
+    primary = Color(0xFF67E8F9),
+    onPrimary = Color(0xFF00363F),
+    primaryContainer = Color(0xFF0E3A47),
+    onPrimaryContainer = Color(0xFFCFFAFE),
+    secondary = Color(0xFFA5B4FC),
+    onSecondary = Color(0xFF171E4A),
+    secondaryContainer = Color(0xFF1E2942),
+    onSecondaryContainer = Color(0xFFE0E7FF),
+    tertiary = Color(0xFFF4B8E4),
+    onTertiary = Color(0xFF3E1334),
+    tertiaryContainer = Color(0xFF3B2038),
+    onTertiaryContainer = Color(0xFFFCE7F3),
+    background = Color(0xFF070B12),
+    onBackground = Color(0xFFEAF2FF),
+    surface = Color(0xFF0B101B),
+    onSurface = Color(0xFFEAF2FF),
+    surfaceVariant = Color(0xFF151D2C),
+    onSurfaceVariant = Color(0xFFB9C6DC),
+    surfaceTint = Color(0xFF67E8F9),
+    surfaceDim = Color(0xFF090E17),
+    surfaceBright = Color(0xFF1E2738),
+    surfaceContainerLowest = Color(0xFF060910),
+    surfaceContainerLow = Color(0xFF0E1422),
+    surfaceContainer = Color(0xFF12192A),
+    surfaceContainerHigh = Color(0xFF172032),
+    surfaceContainerHighest = Color(0xFF1D273B),
+    inverseSurface = Color(0xFFEAF2FF),
+    inverseOnSurface = Color(0xFF0E1422),
+    inversePrimary = Color(0xFF0369A1),
+    outline = Color(0xFF8494AD),
+    outlineVariant = Color(0xFF28354C),
+    error = Color(0xFFFFB4AB),
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF691923),
+    onErrorContainer = Color(0xFFFFDAD6),
     scrim = Color(0xFF000000)
 )
 
@@ -304,8 +412,8 @@ fun AppTheme(
     val systemDark = isSystemInDarkTheme()
     val custom = themeMode == AppThemeMode.CUSTOM
     val darkTheme = when (themeMode) {
-        AppThemeMode.DARK, AppThemeMode.SUMI -> true
-        AppThemeMode.LIGHT -> false
+        AppThemeMode.DARK, AppThemeMode.SUMI, AppThemeMode.AURORA -> true
+        AppThemeMode.LIGHT, AppThemeMode.KINARI -> false
         AppThemeMode.SYSTEM -> systemDark
         AppThemeMode.CUSTOM -> contrastingText(customBackground) == Color.White
     }
@@ -315,7 +423,9 @@ fun AppTheme(
         themeMode == AppThemeMode.SYSTEM && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
+        themeMode == AppThemeMode.KINARI -> KinariColorScheme
         themeMode == AppThemeMode.SUMI -> SumiColorScheme
+        themeMode == AppThemeMode.AURORA -> AuroraColorScheme
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
@@ -354,9 +464,22 @@ fun AppTheme(
             labelSmall = Typography.labelSmall.withFont()
         )
     }
+    val atelierColors = remember(themeMode, darkTheme, colorScheme) {
+        atelierColorsFor(
+            themeMode = themeMode,
+            darkTheme = darkTheme,
+            primary = colorScheme.primary,
+            surfaceContainer = colorScheme.surfaceContainer,
+            outlineVariant = colorScheme.outlineVariant,
+            error = colorScheme.error,
+            tertiary = colorScheme.tertiary,
+            outline = colorScheme.outline
+        )
+    }
     CompositionLocalProvider(
         LocalCustomTheme provides custom,
-        LocalAppThemeMode provides themeMode
+        LocalAppThemeMode provides themeMode,
+        LocalAtelierColors provides atelierColors
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

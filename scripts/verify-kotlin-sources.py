@@ -23,14 +23,15 @@ def check_drawables(problems):
     existing_drawables = {p.stem for p in DRAWABLE_DIR.glob('*')}
     drawable_ref_pattern = re.compile(r'R\.drawable\.([a-zA-Z0-9_]+)')
 
-    for kt in KOTLIN_DIR.glob('*.kt'):
+    for kt in sorted(KOTLIN_DIR.rglob('*.kt')):
+        rel = kt.relative_to(KOTLIN_DIR)
         text = kt.read_text(encoding='utf-8')
         for lineno, line in enumerate(text.splitlines(), start=1):
             code_part = line.split('//')[0]
             for match in drawable_ref_pattern.finditer(code_part):
                 name = match.group(1)
                 if name not in existing_drawables:
-                    problems.append(f"{kt.name}:{lineno}: R.drawable.{name} does not exist in res/drawable/")
+                    problems.append(f"{rel}:{lineno}: R.drawable.{name} does not exist in res/drawable/")
 
 
 def check_broken_symbols(problems):
@@ -41,7 +42,8 @@ def check_broken_symbols(problems):
     # Pattern 3: target.range.first or target.range.last on EditorColorTarget
     color_target_range_first_last = re.compile(r'\btarget\.range\.(?:first|last)\b')
 
-    for kt in KOTLIN_DIR.glob('*.kt'):
+    for kt in sorted(KOTLIN_DIR.rglob('*.kt')):
+        rel = kt.relative_to(KOTLIN_DIR)
         text = kt.read_text(encoding='utf-8')
         for lineno, line in enumerate(text.splitlines(), start=1):
             code_part = line.split('//')[0].strip()
@@ -50,22 +52,22 @@ def check_broken_symbols(problems):
 
             if raw_text_target_pattern.search(code_part):
                 problems.append(
-                    f"{kt.name}:{lineno}: Found 'target.rawText'. EditorColorTarget has 'originalText', not 'rawText'."
+                    f"{rel}:{lineno}: Found 'target.rawText'. EditorColorTarget has 'originalText', not 'rawText'."
                 )
 
             if format_color_pattern.search(code_part):
                 problems.append(
-                    f"{kt.name}:{lineno}: Found 'formatColorReplacement'. Use 'replaceColorTarget(editingValue, target, swatch)' instead."
+                    f"{rel}:{lineno}: Found 'formatColorReplacement'. Use 'replaceColorTarget(editingValue, target, swatch)' instead."
                 )
 
             if color_target_range_first_last.search(code_part):
                 problems.append(
-                    f"{kt.name}:{lineno}: Found 'target.range.first/last'. EditorColorTarget.range is a TextRange (use replaceColorTarget instead)."
+                    f"{rel}:{lineno}: Found 'target.range.first/last'. EditorColorTarget.range is a TextRange (use replaceColorTarget instead)."
                 )
 
             if re.search(r'\bsessionViewModel\.editorValue\b(?!\w)', code_part):
                 problems.append(
-                    f"{kt.name}:{lineno}: Found 'sessionViewModel.editorValue'. Use 'sessionViewModel.editorValueState.value' instead."
+                    f"{rel}:{lineno}: Found 'sessionViewModel.editorValue'. Use 'sessionViewModel.editorValueState.value' instead."
                 )
 
 
@@ -74,7 +76,8 @@ def check_duplicate_functions(problems):
     fn_pattern = re.compile(
         r'^(?:(?:private|internal|public)\s+)?fun\s+([a-zA-Z0-9_]+)\s*\(([^)]*)\)'
     )
-    for kt in KOTLIN_DIR.glob('*.kt'):
+    for kt in sorted(KOTLIN_DIR.rglob('*.kt')):
+        rel = kt.relative_to(KOTLIN_DIR)
         text = kt.read_text(encoding='utf-8')
         seen_sigs = {}
         for lineno, line in enumerate(text.splitlines(), start=1):
@@ -103,7 +106,7 @@ def check_duplicate_functions(problems):
             if sig in seen_sigs:
                 prev_line = seen_sigs[sig]
                 problems.append(
-                    f"{kt.name}:{lineno}: Duplicate top-level function signature '{sig}' (previously defined at line {prev_line})"
+                    f"{rel}:{lineno}: Duplicate top-level function signature '{sig}' (previously defined at line {prev_line})"
                 )
             else:
                 seen_sigs[sig] = lineno

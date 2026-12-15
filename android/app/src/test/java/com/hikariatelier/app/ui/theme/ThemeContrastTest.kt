@@ -43,14 +43,18 @@ class ThemeContrastTest {
     }
 
     @Test fun lightThemeKeepsTextReadableAcrossSurfaces() = verifyReadableRoles(LightColorScheme)
+    @Test fun kinariThemeKeepsTextReadableAcrossSurfaces() = verifyReadableRoles(KinariColorScheme)
     @Test fun sumiThemeKeepsTextReadableAcrossSurfaces() = verifyReadableRoles(SumiColorScheme)
     @Test fun darkThemeKeepsTextReadableAcrossSurfaces() = verifyReadableRoles(DarkColorScheme)
+    @Test fun auroraThemeKeepsTextReadableAcrossSurfaces() = verifyReadableRoles(AuroraColorScheme)
 
     @Test fun syntaxPalettesKeepTextReadableAcrossThemes() {
         val pairs = listOf(
             LightSyntaxPalette to LightColorScheme.surface,
+            KinariSyntaxPalette to KinariColorScheme.surface,
             SumiSyntaxPalette to SumiColorScheme.surface,
-            DarkSyntaxPalette to DarkColorScheme.surface
+            DarkSyntaxPalette to DarkColorScheme.surface,
+            AuroraSyntaxPalette to AuroraColorScheme.surface
         )
         for ((palette, surface) in pairs) {
             val tokens = listOf(

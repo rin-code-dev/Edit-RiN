@@ -2,20 +2,32 @@ package com.hikariatelier.app
 
 import android.content.res.AssetManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -26,6 +38,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.os.ConfigurationCompat
 import com.hikariatelier.app.ui.theme.AppThemeMode
+import com.hikariatelier.app.ui.theme.AtelierTheme
+import com.hikariatelier.app.ui.theme.atelierAtmosphere
 
 private data class SettingsCategoryMeta(
     val iconRes: Int,
@@ -34,44 +48,56 @@ private data class SettingsCategoryMeta(
     val searchKeywords: String
 )
 
-private fun extractNoticeSection(rawText: String, filterIndex: Int): List<String> {
+internal fun extractNoticeSection(rawText: String, filterIndex: Int): List<String> {
     if (filterIndex == 0) {
         return rawText.split("\n\n").filter { it.isNotBlank() }
     }
     val summaryStart = rawText.indexOf("# Third-party software")
     val gplPart = if (summaryStart > 0) rawText.substring(0, summaryStart) else rawText
 
-    fun betweenMarkers(startMarker: String, vararg endMarkers: String): String {
-        val start = rawText.indexOf(startMarker)
+    fun markdownSection(heading: String): String {
+        val start = rawText.indexOf(heading)
         if (start < 0) return ""
-        val after = start + startMarker.length
-        val end = endMarkers
-            .map { rawText.indexOf(it, after) }
-            .filter { it >= 0 }
-            .minOrNull() ?: rawText.length
+        val after = start + heading.length
+        val nextHeading = rawText.indexOf("\n## ", after)
+        val nextNotice = rawText.indexOf("\n--- ", after)
+        val end = listOf(nextHeading, nextNotice).filter { it >= 0 }.minOrNull() ?: rawText.length
+        return rawText.substring(start, end)
+    }
+
+    fun noticeBlock(name: String): String {
+        val marker = "--- $name ---"
+        val start = rawText.indexOf(marker)
+        if (start < 0) return ""
+        val after = start + marker.length
+        val nextNotice = rawText.indexOf("\n--- ", after)
+        val end = if (nextNotice >= 0) nextNotice else rawText.length
         return rawText.substring(start, end)
     }
 
     val filtered = when (filterIndex) {
         1 -> gplPart
         2 -> buildString {
-            appendLine(betweenMarkers("## p5.js 1.11.5", "## Android runtime dependencies"))
-            appendLine(betweenMarkers("--- p5-LGPL-2.1.txt ---", "--- p5-brush-MIT.txt ---"))
-            appendLine(betweenMarkers("--- p5-sound-LGPL-2.1.txt ---", "--- p5-sound-v1-MIT.txt ---"))
-            appendLine(betweenMarkers("--- p5-sound-v1-MIT.txt ---", "--- androidx."))
+            appendLine(markdownSection("## p5.js 1.11.5"))
+            appendLine(markdownSection("## p5.js 2.3.4 and WebGPU addon"))
+            appendLine(markdownSection("## p5.sound 1.0.1 for p5.js 1.x"))
+            appendLine(markdownSection("## p5.sound 0.4.1 for p5.js 2.x"))
+            appendLine(noticeBlock("p5-LGPL-2.1.txt"))
+            appendLine(noticeBlock("p5-sound-LGPL-2.1.txt"))
+            appendLine(noticeBlock("p5-sound-v1-MIT.txt"))
         }
         3 -> buildString {
-            appendLine(betweenMarkers("## Blockly 13.4.0 and Acorn 8.19.0", "## p5.js 1.11.5"))
-            appendLine(betweenMarkers("--- blockly-Apache-2.0.txt ---", "--- matter-js-MIT.txt ---"))
+            appendLine(markdownSection("## Blockly 13.4.0 and Acorn 8.19.0"))
+            appendLine(noticeBlock("blockly-Apache-2.0.txt"))
         }
         4 -> buildString {
-            appendLine(betweenMarkers("## Blockly 13.4.0 and Acorn 8.19.0", "## p5.js 1.11.5"))
-            appendLine(betweenMarkers("--- acorn-AUTHORS.txt ---", "--- acorn-MIT.txt ---"))
-            appendLine(betweenMarkers("--- acorn-MIT.txt ---", "--- blockly-Apache-2.0.txt ---"))
+            appendLine(markdownSection("## Blockly 13.4.0 and Acorn 8.19.0"))
+            appendLine(noticeBlock("acorn-AUTHORS.txt"))
+            appendLine(noticeBlock("acorn-MIT.txt"))
         }
         5 -> buildString {
-            appendLine(betweenMarkers("## Matter.js 0.20.0", "## Website fonts"))
-            appendLine(betweenMarkers("--- matter-js-MIT.txt ---", "--- p5-LGPL-2.1.txt ---"))
+            appendLine(markdownSection("## Matter.js 0.20.0"))
+            appendLine(noticeBlock("matter-js-MIT.txt"))
         }
         else -> rawText
     }.ifBlank { rawText }
@@ -90,7 +116,9 @@ internal fun SettingsScreen(
     assets: AssetManager,
     updateViewModel: UpdateViewModel,
     textTranslator: (String, Array<out Any?>) -> String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    contentInsets: PaddingValues = PaddingValues(0.dp),
+    drawAtmosphere: Boolean = true
 ) {
     val onThemeModeChange: (AppThemeMode) -> Unit = { value -> onSettingsChange { copy(themeMode = value) } }
     val onXShareTextChange: (String) -> Unit = { value -> onSettingsChange { copy(xShareText = value.take(1000)) } }
@@ -101,6 +129,8 @@ internal fun SettingsScreen(
         textTranslator(source, arguments)
 
     val colors = MaterialTheme.colorScheme
+    val atelierColors = AtelierTheme.colors
+    val reducedMotion = rememberReducedMotionEnabled()
 
     // A sideways phone or a large font does not necessarily have room for a sidebar.
     val settingsConfiguration = LocalConfiguration.current
@@ -109,9 +139,9 @@ internal fun SettingsScreen(
 
     var settingsTab by rememberSaveable { mutableIntStateOf(-1) }
     var settingsSearchQuery by rememberSaveable { mutableStateOf("") }
-    var showLicenses by remember { mutableStateOf(false) }
-    var showUserGuide by remember { mutableStateOf(false) }
-    var showReleaseNotes by remember { mutableStateOf(false) }
+    var showLicenses by rememberSaveable { mutableStateOf(false) }
+    var showUserGuide by rememberSaveable { mutableStateOf(false) }
+    var showReleaseNotes by rememberSaveable { mutableStateOf(false) }
 
     if (showReleaseNotes) {
         val deviceLanguage = ConfigurationCompat.getLocales(LocalConfiguration.current)[0]?.language ?: "en"
@@ -143,8 +173,14 @@ internal fun SettingsScreen(
         }
     }
     if (showLicenses) {
-        val rawNoticeText = remember {
-            assets.open("licenses/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
+        val rawNoticeText by produceState<String?>(initialValue = null, showLicenses) {
+            if (showLicenses) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    runCatching {
+                        assets.open("licenses/THIRD_PARTY_NOTICES.txt").bufferedReader().use { it.readText() }
+                    }.getOrDefault("")
+                }
+            }
         }
         var licenseFilter by rememberSaveable { mutableIntStateOf(0) }
         val filterLabels = listOf(
@@ -156,7 +192,7 @@ internal fun SettingsScreen(
             "Matter.js (MIT)"
         )
         val paragraphs = remember(rawNoticeText, licenseFilter) {
-            extractNoticeSection(rawNoticeText, licenseFilter)
+            rawNoticeText?.let { extractNoticeSection(it, licenseFilter) }.orEmpty()
         }
         EditSettingsDialog(
             onDismissRequest = { showLicenses = false },
@@ -183,22 +219,26 @@ internal fun SettingsScreen(
                     ) {
                         Text(uiText("対応ソース (GitHub)"))
                     }
-                    LazyColumn(
-                        Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        items(paragraphs) { paragraph ->
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = colors.surfaceContainerLow,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Text(
-                                    paragraph,
-                                    modifier = Modifier.padding(10.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontFamily = FontFamily.Monospace
-                                )
+                    if (rawNoticeText == null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    } else {
+                        LazyColumn(
+                            Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(paragraphs) { paragraph ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = colors.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        paragraph,
+                                        modifier = Modifier.padding(10.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontFamily = FontFamily.Monospace
+                                    )
+                                }
                             }
                         }
                     }
@@ -214,7 +254,9 @@ internal fun SettingsScreen(
         AppThemeMode.SYSTEM -> uiText("自動")
         AppThemeMode.DARK -> uiText("ダーク")
         AppThemeMode.LIGHT -> uiText("ライト")
-        AppThemeMode.SUMI -> "Sumi"
+        AppThemeMode.KINARI -> uiText("生成り kinari")
+        AppThemeMode.SUMI -> uiText("炭 sumi")
+        AppThemeMode.AURORA -> "Aurora"
         AppThemeMode.CUSTOM -> uiText("カスタム")
     }
     val languageSummary = when (state.appLanguage) {
@@ -233,7 +275,7 @@ internal fun SettingsScreen(
             iconRes = R.drawable.ic_settings,
             title = uiText("外観"),
             summary = "$themeSummary · $languageSummary · $fontSummary",
-            searchKeywords = "外観 言語 日本語 English 中文 テーマ 自動 ダーク ライト Sumi カスタム 背景色 アクセントカラー フォント 連字 ステータスバー ナビゲーションバー ノッチ 画面の向き 固定 回転 theme language font ligatures status bar navigation notch rotation"
+            searchKeywords = "外観 言語 日本語 English 中文 テーマ 自動 ダーク ライト 生成り kinari 炭 sumi Aurora オーロラ カスタム 背景色 アクセントカラー フォント 連字 ステータスバー ナビゲーションバー ノッチ 画面の向き 固定 回転 theme language font ligatures status bar navigation notch rotation"
         ))
         add(SettingsCategoryMeta(
             iconRes = R.drawable.ic_tune,
@@ -280,20 +322,28 @@ internal fun SettingsScreen(
     if (!settingsLandscape && tab >= 0) {
         BackHandler { settingsTab = -1 }
     }
+    val listScroll = rememberScrollState()
     val categoryScrolls = List(categories.size) { rememberScrollState() }
-    val settingsScroll = categoryScrolls[tab.coerceAtLeast(0)]
+    val settingsScroll = if (tab < 0) listScroll else categoryScrolls[tab]
+    val layoutDirection = LocalLayoutDirection.current
+    val topInset = contentInsets.calculateTopPadding()
+    val bottomInset = contentInsets.calculateBottomPadding()
+    val startInset = contentInsets.calculateStartPadding(layoutDirection)
+    val endInset = contentInsets.calculateEndPadding(layoutDirection)
 
     Row(
         modifier =
             modifier
                 .fillMaxSize()
-                .background(colors.background)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
-                .padding(if (settingsLandscape) 8.dp else 0.dp)
+                .then(if (drawAtmosphere) Modifier.atelierAtmosphere(colors.background, atelierColors) else Modifier)
+                .padding(horizontal = if (settingsLandscape) 8.dp else 0.dp)
     ) {
         if (settingsLandscape) {
             Surface(
-                modifier = Modifier.width(196.dp).fillMaxHeight(),
+                modifier = Modifier
+                    .padding(top = topInset + 8.dp, bottom = bottomInset + 8.dp, start = startInset)
+                    .width(196.dp)
+                    .fillMaxHeight(),
                 color = colors.surface,
                 contentColor = colors.onSurface,
                 border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant),
@@ -319,13 +369,24 @@ internal fun SettingsScreen(
                         fontWeight = FontWeight.SemiBold
                     )
                     categories.forEachIndexed { index, category ->
+                        val selected = tab == index
+                        val tabBg by animateColorAsState(
+                            targetValue = if (selected) colors.primary.copy(alpha = 0.12f) else colors.surface,
+                            animationSpec = tween(ATELIER_EXIT_MS),
+                            label = "settingsSidebarTabBg"
+                        )
+                        val tabBorder by animateColorAsState(
+                            targetValue = if (selected) colors.primary else Color.Transparent,
+                            animationSpec = tween(ATELIER_EXIT_MS),
+                            label = "settingsSidebarTabBorder"
+                        )
                         Surface(
                             onClick = { settingsTab = index },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().atelierPressScale(),
                             shape = UNIT_CARD_SHAPE,
-                            color = if (tab == index) colors.primary.copy(alpha = 0.1f) else colors.surface,
+                            color = tabBg,
                             contentColor = colors.onSurface,
-                            border = if (tab == index) BorderStroke(UNIT_BORDER_WIDTH, colors.primary) else null
+                            border = if (selected) BorderStroke(UNIT_BORDER_WIDTH, tabBorder) else null
                         ) {
                             Row(
                                 Modifier.heightIn(min = 48.dp).padding(10.dp),
@@ -349,7 +410,7 @@ internal fun SettingsScreen(
                     }
                     Surface(
                         onClick = { showUserGuide = true },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().atelierPressScale(),
                         shape = UNIT_CARD_SHAPE,
                         color = colors.surface,
                         contentColor = colors.onSurface
@@ -377,58 +438,146 @@ internal fun SettingsScreen(
             }
         }
 
-        Column(
-            modifier =
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .verticalScroll(settingsScroll)
-                    .padding(
-                        start = if (settingsLandscape) 12.dp else 16.dp,
-                        top = 8.dp,
-                        end = if (settingsLandscape) 8.dp else 16.dp,
-                        bottom = 16.dp
-                    ),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            if (!settingsLandscape) {
-                Row(
-                    modifier =
-                        Modifier
+        AtelierProgressiveBlurBox(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            backdropColor = colors.background,
+            blurFadeExtension = if (settingsLandscape) 18.dp else 22.dp,
+            minBlurHeight = topInset,
+            topOverlay = {
+                if (!settingsLandscape) {
+                    Row(
+                        modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 64.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        onClick = { if (tab >= 0) settingsTab = -1 else actions.onBack() },
-                        shape = UNIT_CONTROL_SHAPE
+                            .padding(
+                                top = topInset + 4.dp,
+                                start = startInset + 12.dp,
+                                end = endInset + 16.dp,
+                                bottom = 6.dp
+                            )
+                            .heightIn(min = 56.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_back),
-                            contentDescription = uiText("戻る"),
-                            tint = colors.onSurface,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                        IconButton(
+                            onClick = { if (tab >= 0) settingsTab = -1 else actions.onBack() },
+                            shape = UNIT_CONTROL_SHAPE
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_back),
+                                contentDescription = uiText("戻る"),
+                                tint = colors.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
 
-                    Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(6.dp))
 
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (tab >= 0) categories[tab].title else uiText("設定"),
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "Edit:RiN",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colors.onSurfaceVariant
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (tab >= 0) categories[tab].title else uiText("設定"),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Edit:RiN",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colors.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
+        ) { topOverlayHeight ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(settingsScroll)
+                    .padding(
+                        start = if (settingsLandscape) 12.dp else startInset + 16.dp,
+                        top = if (settingsLandscape) topInset + 12.dp else topOverlayHeight + 8.dp,
+                        end = if (settingsLandscape) endInset + 8.dp else endInset + 16.dp,
+                        bottom = bottomInset + 24.dp
+                    ),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
 
-            if (!settingsLandscape && tab < 0) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    if (reducedMotion || settingsLandscape) {
+                        fadeIn(tween(150)) togetherWith fadeOut(tween(110))
+                    } else {
+                        val forward = targetState > initialState
+                        (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
+                            slideInHorizontally(tween(220, easing = FastOutSlowInEasing)) { if (forward) 24 else -24 }) togetherWith
+                            (fadeOut(tween(130)) +
+                                slideOutHorizontally(tween(130)) { if (forward) -16 else 16 })
+                    }
+                },
+                label = "settingsTabTransition"
+            ) { currentTab ->
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+            if (!settingsLandscape && currentTab < 0) {
+                if (settingsSearchQuery.isBlank()) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = UNIT_SHAPE,
+                        color = colors.surfaceContainerLow,
+                        border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.8f))
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(
+                                        Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(colors.primary)
+                                    )
+                                    Text(
+                                        text = "EDIT:RIN STUDIO",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colors.primary,
+                                        letterSpacing = 1.sp
+                                    )
+                                }
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = colors.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = "$themeSummary · $languageSummary",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.onSurface
+                            )
+                            Text(
+                                text = "$fontSummary · $runModeSummary",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
                 OutlinedTextField(
                     value = settingsSearchQuery,
                     onValueChange = { settingsSearchQuery = it },
@@ -481,17 +630,25 @@ internal fun SettingsScreen(
                     matchedCategories.forEach { (index, category) ->
                         Surface(
                             onClick = { settingsTab = index },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().atelierPressScale(),
                             shape = UNIT_CARD_SHAPE,
-                            color = colors.surface,
+                            color = colors.surfaceContainerLow,
                             contentColor = colors.onSurface,
-                            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant)
+                            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.78f))
                         ) {
                             Row(
                                 Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(painterResource(category.iconRes), null, Modifier.size(22.dp), tint = colors.primary)
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(UNIT_CONTROL_SHAPE)
+                                        .background(colors.primary.copy(alpha = 0.1f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(painterResource(category.iconRes), null, Modifier.size(19.dp), tint = colors.primary)
+                                }
                                 Spacer(Modifier.width(14.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -519,17 +676,25 @@ internal fun SettingsScreen(
                     if (showGuideEntry) {
                         Surface(
                             onClick = { showUserGuide = true },
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().atelierPressScale(),
                             shape = UNIT_CARD_SHAPE,
-                            color = colors.surface,
+                            color = colors.surfaceContainerLow,
                             contentColor = colors.onSurface,
-                            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant)
+                            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.78f))
                         ) {
                             Row(
                                 Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(painterResource(R.drawable.ic_help), null, Modifier.size(22.dp), tint = colors.primary)
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(UNIT_CONTROL_SHAPE)
+                                        .background(colors.primary.copy(alpha = 0.1f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(painterResource(R.drawable.ic_help), null, Modifier.size(19.dp), tint = colors.primary)
+                                }
                                 Spacer(Modifier.width(14.dp))
                                 Column(
                                     modifier = Modifier.weight(1f),
@@ -556,7 +721,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            if (tab == 0) {
+            if (currentTab == 0) {
                 SettingsSection(
                     title = uiText("外観"),
                     description = uiText("テーマとシステムUI")
@@ -622,8 +787,10 @@ internal fun SettingsScreen(
                             text = when (state.themeMode) {
                                 AppThemeMode.SYSTEM -> uiText("端末の設定とMaterial Youに合わせます")
                                 AppThemeMode.DARK -> uiText("黒を基調とした表示")
-                                AppThemeMode.SUMI -> uiText("墨色と生成り、朱色のアクセント")
-                                AppThemeMode.LIGHT -> uiText("白を基調とした表示")
+                                AppThemeMode.KINARI -> uiText("温かみのある生成りと朱色のアクセント")
+                                AppThemeMode.SUMI -> uiText("炭色と生成り、朱色のアクセント")
+                                AppThemeMode.AURORA -> uiText("オーロラと深淵のダーク表示")
+                                AppThemeMode.LIGHT -> uiText("白と青を基調としたクリアな表示")
                                 AppThemeMode.CUSTOM -> uiText("背景とアクセントカラーを設定")
                             },
                             style = MaterialTheme.typography.bodySmall,
@@ -635,8 +802,10 @@ internal fun SettingsScreen(
                         val themeChoices = listOf(
                             AppThemeMode.SYSTEM to uiText("自動"),
                             AppThemeMode.LIGHT to uiText("ライト"),
-                            AppThemeMode.SUMI to "Sumi",
                             AppThemeMode.DARK to uiText("ダーク"),
+                            AppThemeMode.KINARI to uiText("生成り kinari"),
+                            AppThemeMode.SUMI to uiText("炭 sumi"),
+                            AppThemeMode.AURORA to "Aurora",
                             AppThemeMode.CUSTOM to uiText("カスタム")
                         )
                         Row(
@@ -788,7 +957,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            if (tab == 1) {
+            if (currentTab == 1) {
                 SettingsSection(
                     title = uiText("画面と実行"),
                     description = uiText("プレビューと画面の配置")
@@ -881,7 +1050,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            if (tab == 2) {
+            if (currentTab == 2) {
                 SettingsSection(
                     title = uiText("エディター"),
                     description = uiText("文字入力と編集キー")
@@ -1011,7 +1180,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            if (tab == 3) {
+            if (currentTab == 3) {
                 SettingsSection(
                     title = uiText("保存"),
                     description = uiText("保存の動作と保存先")
@@ -1269,7 +1438,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            if (tab == 4) {
+            if (currentTab == 4) {
                 SettingsSection(
                     title = uiText("録画と共有"),
                     description = uiText("録画の画質と共有時の定型文")
@@ -1380,7 +1549,7 @@ internal fun SettingsScreen(
                 }
             }
 
-            if (tab == 5) {
+            if (currentTab == 5) {
                 SettingsAboutSection(
                     updateViewModel = updateViewModel,
                     onShowGuide = { showUserGuide = true },
@@ -1393,7 +1562,7 @@ internal fun SettingsScreen(
                 )
             }
 
-            if (tab == 6 && BuildConfig.DEBUG) {
+            if (currentTab == 6 && BuildConfig.DEBUG) {
                 SettingsSection(
                     title = uiText("デバッグ"),
                     description = uiText("デバッグAPK専用の検証項目")
@@ -1416,6 +1585,9 @@ internal fun SettingsScreen(
                         )
                     }
                 }
+            }
+                }
+            }
             }
         }
     }

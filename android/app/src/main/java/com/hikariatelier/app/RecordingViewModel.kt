@@ -118,7 +118,12 @@ internal class RecordingViewModel(private val mediaRepository: PreviewMediaRepos
                         .getOrElse { PendingRecording(file, mime, name, elapsed) }
                 }
                 finishRecordingSave(pending)
-            } catch (cancelled: CancellationException) { throw cancelled }
+            } catch (cancelled: CancellationException) {
+                if (pendingRecording == null) {
+                    withContext(NonCancellable + Dispatchers.IO) { file?.delete() }
+                }
+                throw cancelled
+            }
             catch (_: Exception) { notices.send("録画を保存できませんでした") }
             finally { isRecordingSaving = false }
         }

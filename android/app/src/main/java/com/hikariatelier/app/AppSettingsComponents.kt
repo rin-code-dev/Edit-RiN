@@ -1,18 +1,24 @@
 package com.hikariatelier.app
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
@@ -40,6 +46,11 @@ internal fun SettingsSection(
             Modifier.fillMaxWidth().padding(horizontal = 4.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
+            Box(
+                Modifier
+                    .size(width = 20.dp, height = 2.5.dp)
+                    .background(colors.primary.copy(alpha = 0.75f), RoundedCornerShape(2.dp))
+            )
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -56,12 +67,12 @@ internal fun SettingsSection(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = UNIT_CARD_SHAPE,
-            color = colors.surface,
+            color = colors.surfaceContainerLow,
             contentColor = colors.onSurface,
             tonalElevation = 0.dp,
             border = BorderStroke(
                 UNIT_BORDER_WIDTH,
-                colors.outlineVariant.copy(alpha = 0.65f)
+                colors.outlineVariant.copy(alpha = 0.72f)
             ),
             content = {
                 Column(content = content)
@@ -105,16 +116,27 @@ internal fun ThemeSwatchCard(
     modifier: Modifier = Modifier
 ) {
     val colors = MaterialTheme.colorScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (selected) colors.primaryContainer.copy(alpha = 0.34f) else colors.surfaceContainerLow,
+        animationSpec = tween(ATELIER_EXIT_MS),
+        label = "swatchBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) colors.primary else colors.outlineVariant,
+        animationSpec = tween(ATELIER_EXIT_MS),
+        label = "swatchBorder"
+    )
     Surface(
         onClick = onClick,
         shape = UNIT_CONTROL_SHAPE,
-        color = if (selected) colors.primaryContainer.copy(alpha = 0.28f) else colors.surfaceContainerLow,
+        color = containerColor,
         border = BorderStroke(
             if (selected) 2.dp else UNIT_BORDER_WIDTH,
-            if (selected) colors.primary else colors.outlineVariant
+            borderColor
         ),
         modifier = modifier
             .width(86.dp)
+            .atelierPressScale()
             .semantics { this.selected = selected }
     ) {
         Column(
@@ -155,9 +177,11 @@ internal fun ThemeSwatchCard(
                 } else {
                     val isDarkCustom = customBackground.luminance() < 0.5f
                     val (bg, header, ink, accent) = when (mode) {
-                        AppThemeMode.LIGHT -> arrayOf(Color(0xFFF2EFE7), Color(0xFFE2DFD4), Color(0xFF2B2825), Color(0xFF9F4029))
+                        AppThemeMode.LIGHT -> arrayOf(Color(0xFFF6F6F8), Color(0xFFFFFFFF), Color(0xFF111113), Color(0xFF14687A))
+                        AppThemeMode.KINARI -> arrayOf(Color(0xFFF2EFE7), Color(0xFFE2DFD4), Color(0xFF2B2825), Color(0xFF9F4029))
                         AppThemeMode.SUMI -> arrayOf(Color(0xFF333132), Color(0xFF3D3B3C), Color(0xFFF2EFE7), Color(0xFFE7A083))
                         AppThemeMode.DARK -> arrayOf(Color(0xFF09090B), Color(0xFF16161A), Color(0xFFE6E6E9), Color(0xFFE7A083))
+                        AppThemeMode.AURORA -> arrayOf(Color(0xFF070B12), Color(0xFF12192A), Color(0xFFEAF2FF), Color(0xFF67E8F9))
                         AppThemeMode.CUSTOM -> arrayOf(
                             customBackground,
                             if (isDarkCustom) lerp(customBackground, Color.White, 0.08f) else lerp(customBackground, Color.Black, 0.06f),
@@ -167,6 +191,18 @@ internal fun ThemeSwatchCard(
                         AppThemeMode.SYSTEM -> arrayOf(Color.Transparent, Color.Transparent, Color.Transparent, Color.Transparent)
                     }
                     drawRect(bg)
+                    if (mode == AppThemeMode.AURORA) {
+                        drawCircle(
+                            brush = Brush.radialGradient(listOf(Color(0x5506B6D4), Color.Transparent), center = Offset(w * 0.25f, h * 0.4f), radius = w * 0.55f),
+                            radius = w * 0.55f,
+                            center = Offset(w * 0.25f, h * 0.4f)
+                        )
+                        drawCircle(
+                            brush = Brush.radialGradient(listOf(Color(0x44EC4899), Color.Transparent), center = Offset(w * 0.85f, h * 0.75f), radius = w * 0.5f),
+                            radius = w * 0.5f,
+                            center = Offset(w * 0.85f, h * 0.75f)
+                        )
+                    }
                     val headerH = h * 0.28f
                     drawRect(header, size = Size(w, headerH))
                     drawRoundRect(

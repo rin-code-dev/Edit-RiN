@@ -33,18 +33,20 @@ internal fun editorHighlight(
     val immediate = remember(file, dark, palette) { projectFileHighlighter(file, dark, emptySet(), palette) }
     val cache = remember(documentKey, file, dark, palette) { EditorHighlightCache() }
     val result = if (source.length < 500) null else key(documentKey, file, dark, palette) {
-        produceState<AnnotatedString?>(null, source) {
+        produceState<Pair<AnnotatedString, List<AnnotatedString>>?>(null, source) {
             // Rapid typing supersedes this job before a full-document scan begins.
             delay(120)
             value = withContext(Dispatchers.Default) {
-                projectFileHighlighter(file, dark, emptySet(), palette).filter(AnnotatedString(source)).text
+                val highlighted = projectFileHighlighter(file, dark, emptySet(), palette).filter(AnnotatedString(source)).text
+                highlighted to highlightBlocks(highlighted)
             }
         }.value
     }
     return remember(source, result, immediate, cache, dark, errors, change, palette) {
         VisualTransformation { text ->
-            val completed = if (text.length < 500) immediate.filter(text).text else result
-            val syntax = cache.highlight(text, completed, change)
+            val completed = if (text.length < 500) immediate.filter(text).text else result?.first
+            val completedBlocks = if (text.length < 500) null else result?.second
+            val syntax = cache.highlight(text, completed, change, completedBlocks)
             TransformedText(withEditorErrorLines(syntax, dark, errors, palette.errorLineBackground), OffsetMapping.Identity)
         }
     }

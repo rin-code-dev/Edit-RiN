@@ -14,14 +14,14 @@ class WorkManagementViewModelTest {
         val release = CompletableDeferred<Unit>()
         session.blockEditorFlusher = { release.await(); true }
         val template = WorkTemplate("3:2", 900, 600)
-        val first = vm.createWork("First", "3:2", CanvasSizingMode.FIXED, template)
+        val first = vm.createWork("New First", "3:2", CanvasSizingMode.FIXED, template)
         assertNotNull(first)
         assertTrue(vm.creationPending)
-        assertNull(vm.createWork("Second", "3:2", CanvasSizingMode.FIXED, template))
+        assertNull(vm.createWork("New Second", "3:2", CanvasSizingMode.FIXED, template))
         release.complete(Unit)
         first!!.join()
-        assertEquals(1, session.worksState.value.count { it.title == "First" })
-        assertFalse(session.worksState.value.any { it.title == "Second" })
+        assertEquals(1, session.worksState.value.count { it.title == "New First" })
+        assertFalse(session.worksState.value.any { it.title == "New Second" })
     }
     private class Store : WorkPersistence {
         var succeed = true
@@ -1220,6 +1220,39 @@ class WorkManagementViewModelTest {
         model.setPrefetchAllowed(false)
         assertFalse(session.worksState.value.first { it.id == "3" }.bodyLoaded)
         assertEquals(listOf("2", "3", "4"), store.lowPriorityCalls)
+    }
+
+    @Test fun userWorkStoreExcludesOfficialSamplesAndFallsBackActiveId() {
+        val sample = Work("builtin-sample:halo", "Halo", "draw()", isSample = true)
+        val imported = Work("imported-1", "Imported", "setup()")
+        val store = userWorkStore(listOf(sample, imported), sample.id)
+        assertEquals(listOf("imported-1"), store.works.map { it.id })
+        assertEquals("imported-1", store.activeWorkId)
+    }
+
+    @Test fun restoreCurrentWorkRespectsConflictPendingAndSavePreviewRatioDoesNotHijackActiveWork() = runBlocking {
+        val session = session(); val store = Store()
+        store.persisted = WorkStore(session.worksState.value.map(::snapshotWork), "one")
+        var forceConflict = false
+        val conflictStore = object : WorkPersistence by store {
+            override fun saveResult(folderUri: Uri?, works: List<Work>, activeId: String): WorkSaveResult =
+                if (forceConflict) WorkSaveResult.Conflict else super.saveResult(folderUri, works, activeId)
+        }
+        val vm = WorkManagementViewModel(session, conflictStore, io = Dispatchers.Unconfined, operationScope = this, main = Dispatchers.Unconfined)
+        forceConflict = true
+        vm.saveCurrentWork()!!.join()
+        assertEquals(WorkOperationState.CONFLICT, vm.operationState)
+        vm.restoreCurrentWork()!!.join()
+        assertEquals(WorkOperationState.CONFLICT, vm.operationState)
+        assertEquals("unsaved", session.editorValueState.value.text)
+
+        forceConflict = false
+        vm.mergeExternalChanges()!!.join()
+        val job = vm.savePreviewRatio("16:9")
+        session.activateWorkEditor("two", "second saved", resume = true, retainedIds = setOf("one", "two"))
+        job.join()
+        assertEquals("two", store.persisted?.activeWorkId)
+        assertEquals("16:9", session.worksState.value.first { it.id == "one" }.previewAspectRatio)
     }
 
 }

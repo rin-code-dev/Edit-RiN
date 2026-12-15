@@ -28,9 +28,6 @@ internal data class WorkEvent(
 internal enum class WorkOperationState { IDLE, SAVING, SAVED, FAILED, CONFLICT }
 private class WorkConflictException : IllegalStateException()
 
-private const val PREFETCH_MAX_WORKS = 12
-private const val PREFETCH_MAX_TEXT_BYTES = 4L * 1024 * 1024
-
 /** Owns work commands and publishes state only after durable persistence succeeds. */
 internal class WorkManagementViewModel(
     private val session: EditorSessionViewModel,
@@ -182,78 +179,29 @@ internal class WorkManagementViewModel(
     var measurements: PerformanceMeasurements? = null
     var thumbnailScrolling by mutableStateOf(false)
     val previewRevisions = mutableStateMapOf<String, Int>()
-    var thumbnailPriorityIds by mutableStateOf<List<String>>(emptyList())
-        private set
-    fun prioritizeThumbnails(ids: List<String>) {
-        val distinct = ids.distinct()
-        if (thumbnailPriorityIds != distinct) {
-            thumbnailPriorityIds = distinct
-            prefetchJob?.cancel()
-            prefetchJob = null
+    private val prefetchController = WorkPrefetchController(
+        session = session,
+        persistence = persistence,
+        measurements = measurements,
+        scope = scope,
+        io = io,
+        main = main,
+        deferredWorkIds = deferredWorkIds,
+        selectedFolderUri = { selectedFolderUri },
+        canRunPrefetchGate = {
+            workMenuExpanded && !thumbnailScrolling && !workSaving && !session.assetBusy &&
+                session.snapshotOperationWorkId == null && loadFailure == null
         }
-        requestPrefetch()
-    }
+    )
 
-    private var prefetchJob: Job? = null
-    private var prefetchAllowed = false
-    // Cumulative for this ViewModel: reopening/scrolling must not reset the budget
-    // and gradually materialize the entire store. Foreground loads are unrestricted.
-    private var prefetchedCount = 0
-    private var prefetchedTextBytes = 0L
+    val thumbnailPriorityIds: List<String>
+        get() = prefetchController.thumbnailPriorityIds
 
-    fun setPrefetchAllowed(allowed: Boolean) {
-        prefetchAllowed = allowed
-        if (!allowed) {
-            prefetchJob?.cancel()
-            prefetchJob = null
-        } else requestPrefetch()
-    }
+    fun prioritizeThumbnails(ids: List<String>) = prefetchController.prioritizeThumbnails(ids)
 
-    private fun canPrefetch(): Boolean = prefetchAllowed && workMenuExpanded &&
-        !thumbnailScrolling && !workSaving && !session.assetBusy &&
-        session.snapshotOperationWorkId == null && loadFailure == null &&
-        measurements?.loadState?.let { !it.heavyLoad && !it.jankActive } != false &&
-        prefetchedCount < PREFETCH_MAX_WORKS && prefetchedTextBytes < PREFETCH_MAX_TEXT_BYTES
+    fun setPrefetchAllowed(allowed: Boolean) = prefetchController.setPrefetchAllowed(allowed)
 
-    fun requestPrefetch() {
-        if (!canPrefetch() || deferredWorkIds.isEmpty() || prefetchJob?.isActive == true) return
-        val folder = selectedFolderUri
-        // The gallery already supplies visible items and four nearby items.
-        // Empty priorities (including onDispose) must never start a full-store scan.
-        val targetOrder = thumbnailPriorityIds.filter { it in deferredWorkIds }.take(PREFETCH_MAX_WORKS)
-        if (targetOrder.isEmpty()) return
-        val job = scope.launch(io, start = CoroutineStart.LAZY) {
-            for (targetId in targetOrder) {
-                ensureActive()
-                val needsLoad = withContext(main) {
-                    canPrefetch() && targetId in deferredWorkIds && folder == selectedFolderUri
-                }
-                if (!needsLoad) break
-                val body = try { persistence.loadWorkLowPriority(folder, targetId) }
-                    catch (cancelled: CancellationException) { throw cancelled }
-                    catch (_: Exception) { null }
-                ensureActive()
-                if (body != null && body.bodyLoaded && body.id == targetId) {
-                    val textBytes = prefetchTextBytes(body)
-                    withContext(main) {
-                        if (canPrefetch() && targetId in deferredWorkIds && folder == selectedFolderUri &&
-                            prefetchedTextBytes + textBytes <= PREFETCH_MAX_TEXT_BYTES &&
-                            session.worksState.value.any { it.id == targetId && !it.bodyLoaded }) {
-                            session.worksState.value = session.worksState.value.map {
-                                if (it.id == targetId && !it.bodyLoaded) body else it
-                            }
-                            deferredWorkIds.remove(targetId)
-                            prefetchedCount++
-                            prefetchedTextBytes += textBytes
-                        }
-                    }
-                }
-                delay(32)
-            }
-        }
-        prefetchJob = job
-        job.start()
-    }
+    fun requestPrefetch() = prefetchController.requestPrefetch()
     fun notifyPreviewUpdated(workId: String) {
         updatedPreviewId = workId; previewRevision++
         previewRevisions[workId] = (previewRevisions[workId] ?: 0) + 1
@@ -316,11 +264,14 @@ internal class WorkManagementViewModel(
         if (rawDraft != null && (compatible == null || compatible.second != rawDraft.second ||
                 compatible.first.blockEditorDrafts != rawDraft.first.blockEditorDrafts ||
                 (compatible.first.workId != activeId && compatible.first.code != works.firstOrNull { it.id == compatible.first.workId }?.code))) pendingDraft = rawDraft
-        compatible?.second?.let(session.fileDrafts::putAll)
-        compatible?.first?.blockEditorDrafts?.filter { (id, state) ->
-            state != works.firstOrNull { it.id == id }?.blockEditorState
-        }?.let(session.blockEditorDrafts::putAll)
-        session.initialize(if (loadFailure == null) works + officialSamples else works, activeId, compatible?.first?.takeIf { it.workId == activeId }?.code)
+        if (pendingDraft == null) {
+            compatible?.second?.let(session.fileDrafts::putAll)
+            compatible?.first?.blockEditorDrafts?.filter { (id, state) ->
+                state != works.firstOrNull { it.id == id }?.blockEditorState
+            }?.let(session.blockEditorDrafts::putAll)
+        }
+        val initialCodeOverride = if (pendingDraft == null) compatible?.first?.takeIf { it.workId == activeId }?.code else null
+        session.initialize(if (loadFailure == null) works + officialSamples else works, activeId, initialCodeOverride)
         if (initialWeave != null) {
             persistence.rememberSelectedWork(selectedFolderUri, initialWeave.id)
             settings?.completeWeaveStartup()
@@ -331,90 +282,22 @@ internal class WorkManagementViewModel(
         }
     }
 
-    // Identity, rather than timestamps, also detects restored/external bodies with unchanged dates.
-    private data class HashBase(val work: Work, val code: String, val files: Map<String, String>, val blockEditorState: String?)
-    private val baseHashCache = java.util.concurrent.ConcurrentHashMap<Work, Pair<HashBase, String>>()
+    private val draftController = WorkDraftController(
+        session = session,
+        drafts = drafts,
+        settings = settings,
+        scope = scope,
+        io = io,
+        selectedFolderUri = { selectedFolderUri },
+        hasPendingDraft = { pendingDraft != null },
+        hasLoadFailure = { loadFailure != null }
+    )
 
-    private fun captureHashBase(work: Work) = HashBase(work, work.code, work.files.toMap(), work.blockEditorState)
-    private fun cachedBaseHash(base: HashBase): String {
-        baseHashCache[base.work]?.takeIf { it.first.code == base.code && it.first.files == base.files &&
-            it.first.blockEditorState == base.blockEditorState }?.let { return it.second }
-        val hash = draftBaseHash(base.code, base.files, base.blockEditorState)
-        baseHashCache[base.work] = base to hash
-        return hash
-    }
+    fun saveDraft() = draftController.saveDraft()
 
-    private var draftFlushJob: Job? = null
-    private var draftFlushSequence = 0L
+    internal suspend fun awaitDraftSave() = draftController.awaitDraftSave()
 
-    fun saveDraft() {
-        val sequence = ++draftFlushSequence
-        if (session.blockEditorFlusher == null) {
-            saveDraftNow()
-            return
-        }
-        val workId = session.activeWorkIdState.value
-        val activation = session.blockEditorActivationGeneration
-        val folder = selectedFolderUri
-        draftFlushJob = scope.launch {
-            val flushed = session.flushBlockEditor(hideChaff = false)
-            if (sequence != draftFlushSequence || workId != session.activeWorkIdState.value ||
-                activation != session.blockEditorActivationGeneration || folder != selectedFolderUri) return@launch
-            // A suspended/failed renderer must not prevent recovery of edits already
-            // acknowledged by the native session. Unacknowledged browser edits stay pending.
-            saveDraftNow()
-            if (!flushed) {
-                runCatching { android.util.Log.d("WorkManagementViewModel", "Auto-draft block flush postponed or timed out") }
-            }
-        }
-    }
-
-    private fun saveDraftNow() {
-        if (settings?.draftRecovery != false && session.initialized && pendingDraft == null && loadFailure == null) {
-            val repository = drafts ?: return
-            val activeId = session.activeWorkIdState.value
-            val work = session.worksState.value.firstOrNull { it.id == activeId } ?: return
-            if (work.isSample) return
-            val inputDraft = session.currentBlockInputDraft(activeId)
-            val codeText = inputDraft?.first ?: session.editorValueState.value.text
-            val capturedFiles = session.fileDrafts.toMap()
-            val capturedBlocks = session.blockEditorDrafts.toMutableMap().apply {
-                // Pair the active code with its full authoring state, including unchanged state.
-                put(activeId, if (inputDraft != null) inputDraft.second else session.currentBlockEditorState(activeId))
-            }
-            val folderUri = selectedFolderUri
-            val bases = session.worksState.value.filter { saved ->
-                saved.bodyLoaded && (saved.id == work.id || saved.id in capturedBlocks || capturedFiles.keys.any { it.startsWith("${saved.id}/") })
-            }.map(::captureHashBase)
-            val activeBase = captureHashBase(work)
-            baseHashCache.keys.retainAll(session.worksState.value.toSet())
-            val generation = repository.beginGeneration()
-            repository.compute(generation) {
-                val activeHash = cachedBaseHash(activeBase)
-                val hashes = bases.associate { it.work.id to cachedBaseHash(it) }
-                repository.save(activeId, codeText, capturedFiles, draftStoreKey(folderUri), activeHash, hashes,
-                    generationToken = generation, blockEditorDrafts = capturedBlocks)
-            }
-        }
-    }
-
-    internal suspend fun awaitDraftSave() {
-        draftFlushJob?.join()
-        withContext(io) { drafts?.awaitPendingWrites() }
-    }
-
-    fun clearDraft() {
-        if (pendingDraft != null || loadFailure != null) return
-        if (settings?.draftRecovery != false &&
-            (session.fileDrafts.isNotEmpty() || session.blockEditorDrafts.isNotEmpty() || session.blockEditorHasPendingInput ||
-                session.editorValueState.value.text != session.lastSavedTextState.value)) {
-            saveDraft()
-        } else {
-            ++draftFlushSequence
-            draftFlushJob?.cancel()
-            drafts?.clear()
-        }
-    }
+    fun clearDraft() = draftController.clearDraft()
 
     private data class CommandRequest(
         val workId: String, val folder: Uri?, val editorText: String, val editedText: String?,
@@ -457,8 +340,7 @@ internal class WorkManagementViewModel(
             if (!session.assetBusy && session.snapshotOperationWorkId == null) {
                 val first = operationQueue.peekFirst() ?: pendingNavigation
                 if (first != null) {
-                    prefetchJob?.cancel()
-                    prefetchJob = null
+                    prefetchController.cancel()
                     queueOwnsInteraction = true
                     workSaving = true
                     session.assetBusy = true
@@ -476,8 +358,7 @@ internal class WorkManagementViewModel(
                         if (operationQueue.isNotEmpty()) operationQueue.removeFirst()
                         else pendingNavigation.also { pendingNavigation = null }
                     } ?: break
-                    prefetchJob?.cancel()
-                    prefetchJob = null
+                    prefetchController.cancel()
                     queueOwnsInteraction = true
                     workSaving = true
                     showBlockingProgress = next.blockUi && next.progressDelayMillis == 0L
@@ -539,7 +420,7 @@ internal class WorkManagementViewModel(
             if (!flushed) {
                 // In particular, ON_STOP can arrive after WebView animation frames stop.
                 // Preserve acknowledged state without claiming the requested save succeeded.
-                saveDraftNow()
+                draftController.saveDraftNow()
                 onFlushFailure()
                 emit(WorkEvent(message = errorText, failure = true))
                 return@launch
@@ -659,14 +540,27 @@ internal class WorkManagementViewModel(
     }
 
     fun mergeExternalChanges() = execute(errorText = "変更を統合できませんでした。編集内容は残っています", locksEditor = true) {
-        materialize()
-        val baseline = session.worksState.value.filterNot { it.isSample }.map(::snapshotWork)
-        val edited = snapshots(includeEdits = true).filterNot { it.isSample }
+        val loadedBeforeMerge = session.worksState.value.map { work ->
+            if (!work.isSample && !work.bodyLoaded) {
+                withContext(io) { runCatching { persistence.loadWork(selectedFolderUri, work.id) }.getOrNull() } ?: work
+            } else work
+        }
+        if (loadedBeforeMerge != session.worksState.value) {
+            session.worksState.value = loadedBeforeMerge
+            deferredWorkIds.removeAll(loadedBeforeMerge.filter { it.bodyLoaded }.map { it.id }.toSet())
+        }
         val result = withContext(io) { persistence.loadResult(selectedFolderUri, eager = true) }
         val remote = when (result) {
             is WorkLoadResult.Loaded -> result.store.works
             WorkLoadResult.Empty -> emptyList()
             is WorkLoadResult.Failed -> error("Cannot load external works")
+        }
+        val remoteById = remote.associateBy { it.id }
+        val baseline = session.worksState.value.filterNot { it.isSample }.mapNotNull { work ->
+            if (work.bodyLoaded) snapshotWork(work) else remoteById[work.id]?.let(::snapshotWork)
+        }
+        val edited = snapshots(includeEdits = true).filterNot { it.isSample }.mapNotNull { work ->
+            if (work.bodyLoaded) work else remoteById[work.id]?.let(::snapshotWork)
         }
         val merged = mergeConcurrentWorks(baseline, edited, remote, session.activeWorkIdState.value)
         require(merged.works.isNotEmpty())
@@ -1165,7 +1059,7 @@ internal class WorkManagementViewModel(
         ids.forEach(::requireEditable)
         val before = operationWorks(ids)
         val survivors = before.filterNot { it.id in ids }
-        require(survivors.isNotEmpty()) // Keep the existing last-work protection.
+        require(survivors.isNotEmpty() && survivors.any { !it.isSample }) // Keep the existing last-user-work protection.
         val oldId = session.activeWorkIdState.value
         val replacingEditor = oldId in ids
         val nextId = if (replacingEditor) survivors.first().id else oldId
@@ -1182,7 +1076,7 @@ internal class WorkManagementViewModel(
         persist(next, nextId)
         ids.forEach { id ->
             session.clearAuxiliaryEditors(id)
-            parameterDrafts.remove(id); ratioDrafts.remove(id); parameterJobs.remove(id)?.cancel()
+            clearMetadataDrafts(id)
         }
         deferredWorkIds.removeAll(ids + nextId)
         commit(next, nextId, replaceEditor = replacingEditor, savedEdits = true)
@@ -1245,17 +1139,16 @@ internal class WorkManagementViewModel(
     }
 
     fun restoreCurrentWork() = execute(locksEditor = true) {
+        if (conflictPending) throw WorkConflictException()
         requireEditable(workId)
         val id = workId
         val folder = selectedFolderUri
-        val result = withContext(io) { persistence.loadResult(folder, eager = true) }
-        val store = (result as? WorkLoadResult.Loaded)?.store ?: error("Missing saved work")
-        val restored = store.works.find { it.id == id } ?: error("Missing saved work")
-        val next = store.works.map { if (it.id == id) restored else it }
+        val restored = withContext(io) { persistence.loadWork(folder, id) } ?: error("Missing saved work")
+        val next = session.worksState.value.map { if (it.id == id) restored else it }
         session.clearAuxiliaryEditors(id)
         clearMetadataDrafts(id)
         commit(next, id, replaceEditor = true)
-        deferredWorkIds.clear()
+        deferredWorkIds.remove(id)
         showRestoreConfirmation = false
         emit(WorkEvent(rerun = true))
     }
@@ -1269,6 +1162,7 @@ internal class WorkManagementViewModel(
         restored.code = revision.code
         restored.updatedAt = System.currentTimeMillis()
         persist(next, id)
+        session.resetBlockEditorState(id)
         commit(next, id, replaceEditor = true)
         showHistoryDialog = false
         emit(WorkEvent(rerun = true, closeHistory = true))
@@ -1351,13 +1245,24 @@ internal class WorkManagementViewModel(
         }
 
     internal suspend fun commitSnapshotRestore(snapshot: WorkSnapshot) {
+        commandJob?.join()
         requireEditable()
         val id = session.activeWorkIdState.value
         val original = session.worksState.value.first { it.id == id }
         val current = currentSnapshotContent(workForSnapshot(original), session.editorValueState.value.text, session.fileDrafts)
         val restored = restoredSnapshotWork(original, snapshot, current)
         val next = snapshots().map { if (it.id == id) restored else it }
-        persist(next, id)
+        try {
+            persist(next, id)
+        } catch (conflict: WorkConflictException) {
+            conflictPending = true
+            operationState = WorkOperationState.CONFLICT
+            showConflictDialog = true
+            throw conflict
+        } catch (error: Exception) {
+            if (error !is CancellationException) operationState = WorkOperationState.FAILED
+            throw error
+        }
         session.clearAuxiliaryEditors(id)
         clearMetadataDrafts(id)
         commit(next, id, replaceEditor = true)
@@ -1375,7 +1280,15 @@ internal class WorkManagementViewModel(
             val changedNames = (original.files.keys + acceptedFiles.keys).filter { original.files[it] != acceptedFiles[it] }
             val next = snapshots(request = this)
             val replacement = next.first { it.id == id }
+            if (original.code != editorText) {
+                replacement.revisions.add(WorkRevision(original.code, System.currentTimeMillis()))
+                while (replacement.revisions.size > 30) replacement.revisions.removeAt(0)
+            }
             replacement.code = editorText
+            replacement.blockEditorState = session.currentBlockEditorState(id)
+            parameterDrafts[id]?.let { replacement.parameterValues.clear(); replacement.parameterValues.putAll(it) }
+            presetDrafts[id]?.let { replacement.parameterPresets.clear(); replacement.parameterPresets.addAll(it) }
+            ratioDrafts[id]?.let { replacement.previewAspectRatio = it }
             replacement.files.clear(); replacement.files.putAll(acceptedFiles)
             replacement.updatedAt = System.currentTimeMillis()
             persist(next, id)
@@ -1429,21 +1342,26 @@ internal class WorkManagementViewModel(
             commandJob?.join()
             execute(blockUi = false) {
                 val next = snapshots(copyIds = setOf(id))
-                next.firstOrNull { it.id == id }?.apply {
+                val target = next.firstOrNull { it.id == id } ?: return@execute
+                val params = parameterDrafts[id]
+                val presets = presetDrafts[id]
+                target.apply {
                     previewAspectRatio = normalized
-                    parameterDrafts[id]?.let {
+                    params?.let {
                         parameterValues.clear()
                         parameterValues.putAll(it)
                     }
-                    presetDrafts[id]?.let {
+                    presets?.let {
                         parameterPresets.clear()
                         parameterPresets.addAll(it)
                     }
                     updatedAt = System.currentTimeMillis()
                 }
-                persist(next, id)
+                persist(next, session.activeWorkIdState.value)
                 commit(next)
                 if (ratioDrafts[id] == normalized) ratioDrafts.remove(id)
+                if (params != null && parameterDrafts[id] == params) parameterDrafts.remove(id)
+                if (presets != null && presetDrafts[id] == presets) presetDrafts.remove(id)
             }?.join()
         }
         ratioJob = job
@@ -1520,33 +1438,41 @@ internal class WorkManagementViewModel(
     }
     private fun saveParameterPresets(workId: String): Job? {
         if (session.worksState.value.any { it.id == workId && it.isSample }) return null
-        val presets = presetDrafts[workId] ?: return null
+        if (presetDrafts[workId] == null) return null
         if (session.worksState.value.none { it.id == workId }) return null
         return execute(blockUi = false) {
+            val presets = presetDrafts[workId] ?: return@execute
+            val values = parameterDrafts[workId]
+            val ratio = ratioDrafts[workId]
             val next = snapshots(copyIds = setOf(workId))
-            checkNotNull(next.firstOrNull { it.id == workId }).apply {
+            val target = next.firstOrNull { it.id == workId } ?: return@execute
+            target.apply {
                 parameterPresets.clear(); parameterPresets.addAll(presets)
-                parameterDrafts[workId]?.let { parameterValues.clear(); parameterValues.putAll(it) }
-                ratioDrafts[workId]?.let { previewAspectRatio = it }
+                values?.let { parameterValues.clear(); parameterValues.putAll(it) }
+                ratio?.let { previewAspectRatio = it }
                 updatedAt = System.currentTimeMillis()
             }
             persist(next, session.activeWorkIdState.value)
             commit(next)
             if (presetDrafts[workId] == presets) presetDrafts.remove(workId)
+            if (values != null && parameterDrafts[workId] == values) parameterDrafts.remove(workId)
         }
     }
     private fun saveParameters(workId: String): Job? {
         if (session.worksState.value.any { it.id == workId && it.isSample }) return null
-        val values = parameterDrafts[workId]
-        val presets = presetDrafts[workId]
-        if (values == null && presets == null) return null
+        if (parameterDrafts[workId] == null && presetDrafts[workId] == null) return null
         if (session.worksState.value.none { it.id == workId }) return null
         return execute(blockUi = false) {
+            val values = parameterDrafts[workId]
+            val presets = presetDrafts[workId]
+            val ratio = ratioDrafts[workId]
+            if (values == null && presets == null) return@execute
             val next = snapshots(copyIds = setOf(workId))
-            checkNotNull(next.firstOrNull { it.id == workId }).apply {
+            val target = next.firstOrNull { it.id == workId } ?: return@execute
+            target.apply {
                 values?.let { parameterValues.clear(); parameterValues.putAll(it) }
                 presets?.let { parameterPresets.clear(); parameterPresets.addAll(it) }
-                ratioDrafts[workId]?.let { previewAspectRatio = it }
+                ratio?.let { previewAspectRatio = it }
                 updatedAt = System.currentTimeMillis()
             }
             persist(next, session.activeWorkIdState.value)
@@ -1577,9 +1503,8 @@ internal class WorkManagementViewModel(
         }
         folderRepository.select(uri)
         selectedFolderUri = uri
-        prefetchJob?.cancel()
-        prefetchJob = null
-        baseHashCache.clear()
+        prefetchController.cancel()
+        draftController.clearHashCache()
         emptyGalleryFolders = withContext(io) { folderRepository.galleryFolders(uri) }
         val loadedOrder = withContext(io) { folderRepository.galleryTabsOrder(uri) }
         galleryTabs = syncGalleryTabs(loadedOrder, emptyGalleryFolders, stored?.works ?: current)
@@ -1621,26 +1546,30 @@ internal class WorkManagementViewModel(
             requireNotNull(settings).state.toBackupJson())
     }
     fun importBackup(uri: Uri) = execute("バックアップを復元できませんでした", locksEditor = true) {
+        if (conflictPending) throw WorkConflictException()
         val repository = requireNotNull(transfer)
         val backup = repository.readBackup(uri)
-        require(backup.store.works.isNotEmpty())
+        val userStore = userWorkStore(backup.store.works, backup.store.activeWorkId)
+        require(userStore.works.isNotEmpty())
         val restoredSettings = backup.settings?.let(::JSONObject)
         // Validate settings before committing work/snapshot files.
         restoredSettings?.let { requireNotNull(settings).state.restoredFromBackup(it) }
-        val id = backup.store.activeWorkId.takeIf { candidate -> backup.store.works.any { it.id == candidate } }
-            ?: backup.store.works.first().id
+        val id = userStore.activeWorkId
         val folder = selectedFolderUri
+        operationState = WorkOperationState.SAVING
         check(repository.commitBackup(backup) {
-            when (persistence.saveResult(folder, backup.store.works, id)) {
+            when (persistence.saveResult(folder, userStore.works, id)) {
                 WorkSaveResult.Saved -> true
                 WorkSaveResult.Conflict -> throw WorkConflictException()
                 WorkSaveResult.Failed -> false
             }
         })
+        operationState = WorkOperationState.SAVED
+        needsInitialSave = false
         session.clearAuxiliaryEditors()
         clearMetadataDrafts()
         deletionUndoToken?.let(::dismissGalleryDeletion)
-        commit(backup.store.works, id, replaceEditor = true)
+        commit(userStore.works, id, replaceEditor = true)
         deferredWorkIds.clear()
         loadFailure = null
         loadUserTemplates()
@@ -1662,18 +1591,25 @@ internal class WorkManagementViewModel(
         }
 
     fun importWorkZip(uri: Uri) = execute("作品ZIPを読み込めませんでした") {
+        if (conflictPending) throw WorkConflictException()
+        check(loadFailure == null)
         val repository = requireNotNull(transfer)
         val backup = repository.readWorkZip(uri)
         val next = snapshots() + backup.store.works
         val id = session.activeWorkIdState.value
+        val userStore = userWorkStore(next, id)
         val folder = selectedFolderUri
+        operationState = WorkOperationState.SAVING
         check(repository.commitBackup(backup) {
-            when (persistence.saveResult(folder, next, id)) {
+            when (persistence.saveResult(folder, userStore.works, userStore.activeWorkId)) {
                 WorkSaveResult.Saved -> true
                 WorkSaveResult.Conflict -> throw WorkConflictException()
                 WorkSaveResult.Failed -> false
             }
         })
+        operationState = WorkOperationState.SAVED
+        needsInitialSave = false
+        if (next.any { it.id == id && it.isSample }) persistence.rememberSelectedWork(folder, id)
         commit(next)
         emit(WorkEvent(message = "作品ZIPを追加しました"))
     }
@@ -1708,7 +1644,7 @@ internal class WorkManagementViewModel(
         }
     }
 
-    override fun onCleared() { prefetchJob?.cancel(); settings?.onDraftRecoveryDisabled = null; drafts?.close(); super.onCleared() }
+    override fun onCleared() { prefetchController.cancel(); settings?.onDraftRecoveryDisabled = null; drafts?.close(); super.onCleared() }
 }
 
 /** Retained UTF-16 text budget, not a claim about total heap or asset-file size. */

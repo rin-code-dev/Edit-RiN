@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -56,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -175,6 +177,11 @@ internal fun EditorArea(
         editingText = editingText,
         previewHasChanges = previewHasChanges,
         readOnly = readOnly,
+        consumeSuppressAutoRun = {
+            val suppressed = sessionViewModel.suppressAutoRunOnce
+            sessionViewModel.suppressAutoRunOnce = false
+            suppressed
+        },
         onRunChanges = onRunChanges
     )
 
@@ -226,8 +233,9 @@ internal fun EditorArea(
             if (retained.isEmpty()) emptySet() else retained.intersect(foldRegions.map { it.open }.toSet())
         }
     }
-    SideEffect {
+    LaunchedEffect(editingKey, editingText, collapsedFolds, parsedFoldRegions) {
         if (parsedFoldRegions != null && storedFolds != null &&
+            (storedFolds.collapsed.isNotEmpty() || collapsedFolds.isNotEmpty()) &&
             (storedFolds.source != editingText || storedFolds.collapsed != collapsedFolds || storedFolds.regions != foldRegions)) {
             sessionViewModel.codeFoldStates[editingKey] = CodeFoldState(editingText, collapsedFolds, foldRegions)
         }
@@ -303,8 +311,9 @@ internal fun EditorArea(
         }.mapValues { (_, regions) -> regions.first() }
     }
     val lineNumberDigits = maxOf(1, logicalLineStarts.size.toString().length)
-    val projectFileList = remember(activeWorkId, activeWork?.files?.keys) {
-        listOf("sketch.js") + activeWork?.files.orEmpty().keys.sorted()
+    val auxFileNames = activeWork?.files?.keys?.toSet().orEmpty()
+    val projectFileList = remember(activeWorkId, auxFileNames) {
+        listOf("sketch.js") + auxFileNames.sorted()
     }
 
     val isPortraitEditor = androidx.compose.ui.platform.LocalConfiguration.current.orientation !=
@@ -395,40 +404,42 @@ internal fun EditorArea(
         }
     }
 
-    Card(
-        modifier = modifier.pointerInput(showingBlocks) {
-            if (showingBlocks) return@pointerInput
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                var startDistance = 0f
-                var startSize = currentFontSize.value
-                var pendingSize: Float? = null
-                do {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    val pressed = event.changes.filter { it.pressed }
-                    if (pressed.size >= 2) {
-                        val distance = (pressed[0].position - pressed[1].position).getDistance()
-                        if (startDistance <= 0f) {
-                            startDistance = distance
-                            startSize = pinchFontSize ?: currentFontSize.value
-                        } else if (distance > 0f) {
-                            val next = (startSize * distance / startDistance).coerceIn(12f, 28f).roundToInt().toFloat()
-                            if (next != (pinchFontSize ?: currentFontSize.value)) {
-                                pinchFontSize = next
-                                pendingSize = next
-                            }
+    val pinchModifier = modifier.pointerInput(showingBlocks) {
+        if (showingBlocks) return@pointerInput
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var startDistance = 0f
+            var startSize = currentFontSize.value
+            var pendingSize: Float? = null
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val pressed = event.changes.filter { it.pressed }
+                if (pressed.size >= 2) {
+                    val distance = (pressed[0].position - pressed[1].position).getDistance()
+                    if (startDistance <= 0f) {
+                        startDistance = distance
+                        startSize = pinchFontSize ?: currentFontSize.value
+                    } else if (distance > 0f) {
+                        val next = (startSize * distance / startDistance).coerceIn(12f, 28f).roundToInt().toFloat()
+                        if (next != (pinchFontSize ?: currentFontSize.value)) {
+                            pinchFontSize = next
+                            pendingSize = next
                         }
-                        event.changes.forEach { it.consume() }
-                    } else {
-                        startDistance = 0f
                     }
-                } while (event.changes.any { it.pressed })
-                val committed = pendingSize
-                if (committed != null && committed != currentFontSize.value) {
-                    currentFontSizeChange.value(committed)
+                    event.changes.forEach { it.consume() }
+                } else {
+                    startDistance = 0f
                 }
+            } while (event.changes.any { it.pressed })
+            val committed = pendingSize
+            if (committed != null && committed != currentFontSize.value) {
+                currentFontSizeChange.value(committed)
             }
-        }.border(
+        }
+    }
+
+    Card(
+        modifier = pinchModifier.border(
             width = UNIT_BORDER_WIDTH,
             color = colors.outlineVariant,
             shape = UNIT_SHAPE
@@ -573,7 +584,8 @@ internal fun EditorArea(
                     LaunchedEffect(navigationSequence, editingKey, editorTextLayout, projection) {
                         val target = navigationTarget ?: return@LaunchedEffect
                         val layout = editorTextLayout ?: return@LaunchedEffect
-                        if (target.file != editingFile || layout.layoutInput.text.text != displayText) return@LaunchedEffect
+                        val layoutText = layout.layoutInput.text.text
+                        if (target.file != editingFile || (layoutText !== displayText && layoutText != displayText)) return@LaunchedEffect
                         val offset = target.sourceOffset(editingText) ?: return@LaunchedEffect
                         val containing = foldRegions.filter { it.open in collapsedFolds && offset > it.open && offset < it.close }
                         if (containing.isNotEmpty()) {
@@ -599,7 +611,10 @@ internal fun EditorArea(
                     }
                     val isLandscape = LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
                     val density = LocalDensity.current
-                    val keyboardVisible = WindowInsets.ime.getBottom(density) > 0
+                    val imeInsets = WindowInsets.ime
+                    val keyboardVisible by remember(imeInsets, density) {
+                        derivedStateOf { imeInsets.getBottom(density) > 0 }
+                    }
                     val useFloatingPip = !isLandscape && sessionViewModel.pipModeEnabled && (editorFocused || keyboardVisible)
                     val isPipAtBottom = sessionViewModel.pipSnapCorner == PipCorner.BOTTOM_START ||
                         sessionViewModel.pipSnapCorner == PipCorner.BOTTOM_END
@@ -619,27 +634,32 @@ internal fun EditorArea(
                         }
                     }
 
-                    // Auto-ghost evaluation via derivedStateOf so scroll frames do not recompose EditorArea
-                    val isOverlapping by remember(
+                    val currentTextLayout by rememberUpdatedState(editorTextLayout)
+                    val currentProjection by rememberUpdatedState(projection)
+                    val currentEditingValue by rememberUpdatedState(editingValue)
+                    val currentEditorFocused by rememberUpdatedState(editorFocused)
+                    val currentLogicalLineStarts by rememberUpdatedState(logicalLineStarts)
+                    val currentWatchValues by rememberUpdatedState(watchValues)
+                    val currentOnUpdateEditingValue by rememberUpdatedState(onUpdateEditingValue)
+
+                    // Auto-ghost evaluation via snapshotFlow so scroll/typing frames do not recompose EditorArea
+                    LaunchedEffect(
                         useFloatingPip,
-                        editingValue.selection,
-                        editorFocused,
-                        editorTextLayout,
-                        logicalLineStarts,
-                        projection,
-                        editingText.length,
-                        gutterWidth,
-                        showLineNumbers,
-                        hasFolds,
+                        localDensity,
+                        containerWidthDp,
+                        containerHeightDp,
                         pipSafeRatio,
                         pipBaseSize,
                         pipCardHeightDp,
-                        containerWidthDp,
-                        containerHeightDp
+                        gutterWidth,
+                        showLineNumbers,
+                        hasFolds
                     ) {
-                        derivedStateOf {
-                            if (!useFloatingPip) return@derivedStateOf false
-
+                        if (!useFloatingPip) {
+                            sessionViewModel.pipAutoGhosted = false
+                            return@LaunchedEffect
+                        }
+                        snapshotFlow {
                             val containerWidthPx = with(localDensity) { containerWidthDp.toPx() }
                             val containerHeightPx = with(localDensity) { containerHeightDp.toPx() }
                             val pipCanvasWidthDp = if (pipSafeRatio >= 1f) pipBaseSize.dp else (pipBaseSize * pipSafeRatio).dp
@@ -660,19 +680,22 @@ internal fun EditorArea(
                             val pipBottom = pipTop + pipHeightPx
 
                             var overlapping = false
-                            val layout = editorTextLayout
+                            val layout = currentTextLayout
+                            val proj = currentProjection
+                            val selValue = currentEditingValue
+                            val watches = currentWatchValues
+                            val starts = currentLogicalLineStarts
 
-                            // Check watch badges overlap (badges are on the right edge)
                             val isRightEdgePip = sessionViewModel.pipSnapCorner == PipCorner.TOP_END ||
                                 sessionViewModel.pipSnapCorner == PipCorner.BOTTOM_END
-                            if (isRightEdgePip && watchValues.isNotEmpty() && layout != null) {
+                            if (isRightEdgePip && watches.isNotEmpty() && layout != null) {
                                 val badgePad = with(localDensity) { 16.dp.toPx() }
                                 val badgeH = with(localDensity) { 24.dp.toPx() }
-                                for ((lineNum, _) in watchValues) {
+                                for ((lineNum, _) in watches) {
                                     val lineIdx = lineNum - 1
-                                    val origOffset = logicalLineStarts.getOrNull(lineIdx) ?: continue
-                                    if (projection.isHidden(origOffset)) continue
-                                    val transOffset = projection.originalToTransformed(origOffset)
+                                    val origOffset = starts.getOrNull(lineIdx) ?: continue
+                                    if (proj.isHidden(origOffset)) continue
+                                    val transOffset = proj.originalToTransformed(origOffset)
                                         .coerceIn(0, layout.layoutInput.text.length)
                                     val visualLine = layout.getLineForOffset(transOffset)
                                     val badgeTop = layout.getLineTop(visualLine) - editorScrollState.value + badgePad
@@ -684,13 +707,12 @@ internal fun EditorArea(
                                 }
                             }
 
-                            // Check cursor overlap with text padding factored in
-                            if (!overlapping && layout != null && editorFocused) {
+                            if (!overlapping && layout != null && currentEditorFocused) {
                                 val pad = with(localDensity) { 16.dp.toPx() }
                                 val textStartPad = with(localDensity) { (if (showLineNumbers || hasFolds) 8.dp else 14.dp).toPx() }
                                 val gutterPx = with(localDensity) { gutterWidth.toPx() } + textStartPad
                                 val cursorW = with(localDensity) { 24.dp.toPx() }
-                                val cursorOffset = projection.originalToTransformed(editingValue.selection.end.coerceIn(0, editingText.length))
+                                val cursorOffset = proj.originalToTransformed(selValue.selection.end.coerceIn(0, selValue.text.length))
                                     .coerceIn(0, layout.layoutInput.text.length)
                                 val cursorVisualLine = layout.getLineForOffset(cursorOffset)
                                 val cursorLineTop = layout.getLineTop(cursorVisualLine) - editorScrollState.value + pad
@@ -704,25 +726,14 @@ internal fun EditorArea(
                                     overlapping = true
                                 }
                             }
-
                             overlapping
+                        }.distinctUntilChanged().collect { overlapping ->
+                            sessionViewModel.pipAutoGhosted = overlapping
                         }
                     }
 
-                    SideEffect {
-                        if (sessionViewModel.pipAutoGhosted != isOverlapping) {
-                            sessionViewModel.pipAutoGhosted = isOverlapping
-                        }
-                    }
-
-                    val currentTextLayout = editorTextLayout
-                    val currentProjection = projection
-                    val currentEditingValue = editingValue
-                    val currentOnUpdateEditingValue = onUpdateEditingValue
-                    val currentReadOnly = readOnly
-
-                    DisposableEffect(sessionViewModel, currentTextLayout, currentProjection, currentEditingValue, currentReadOnly) {
-                        if (!currentReadOnly) {
+                    DisposableEffect(sessionViewModel, readOnly, editingKey) {
+                        if (!readOnly) {
                             sessionViewModel.pipCanvasTapHandler = { canvasCoords, tapOffset ->
                                 val textCoords = textLayoutCoordinates
                                 val layout = currentTextLayout
@@ -1080,9 +1091,10 @@ internal fun TweetModeStatusBar(
     fun uiText(source: String, vararg args: Any?) = textTranslator(source, args)
 
     val golfedCount by produceState(
-        initialValue = remember { minifyJavaScriptForTweet(sourceText).length },
+        initialValue = sourceText.length,
         key1 = sourceText
     ) {
+        delay(150L)
         value = withContext(Dispatchers.Default) { minifyJavaScriptForTweet(sourceText).length }
     }
 

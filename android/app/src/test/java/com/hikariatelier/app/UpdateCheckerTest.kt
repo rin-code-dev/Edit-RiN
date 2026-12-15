@@ -110,11 +110,17 @@ class UpdateCheckerTest {
         assertEquals("Actual", parseReleaseHighlights(body, "en").single().title)
     }
 
-    @Test fun latestEmbeddedReleaseNoteMatchesV400() {
+    @Test fun latestEmbeddedReleaseNoteMatchesBuildVersion() {
         val latest = APP_RELEASE_NOTES.first()
-        assertEquals("4.0.0", latest.versionName)
-        assertEquals(39, latest.versionCode)
+        assertEquals(BuildConfig.VERSION_NAME.removeSuffix("-dev"), latest.versionName)
+        assertEquals(BuildConfig.VERSION_CODE, latest.versionCode)
         assertTrue(latest.features.size >= 3)
+        assertTrue(APP_RELEASE_NOTES.zipWithNext().all { (newer, older) ->
+            newer.versionCode > older.versionCode
+        })
+        assertTrue(APP_RELEASE_NOTES.all {
+            it.titleJa.isNotBlank() && it.titleEn.isNotBlank() && it.features.isNotEmpty()
+        })
         assertEquals(R.drawable.ic_folder_code, resolveHighlightIcon("ブロックモードの新設", "sketch.jsを唯一の正本として保持"))
         assertEquals(R.drawable.ic_history, resolveHighlightIcon("保存履歴とスナップショットの統合", "自動保存履歴と名前付きスナップショット"))
         assertEquals(R.drawable.ic_tune, resolveHighlightIcon("作品設定と操作前確認の共通化", "プレビュー比率"))

@@ -159,6 +159,35 @@
   }
   function semanticFailure(code,message){const error=new Error(message);error.code=code;throw error;}
   function semanticParse(projection){const tokens=[];const ast=acorn.parse(projection.source,{ecmaVersion:'latest',sourceType:projection.sourceType,preserveParens:true,allowHashBang:true,onToken:tokens});return Object.assign(analyzeBindings(ast),{tokens});}
+  const nodeIndexCache=new WeakMap();
+  function firstTokenAtOrAfter(tokens,pos){
+    let low=0,high=tokens.length;
+    while(low<high){const mid=(low+high)>>>1;if(tokens[mid].start<pos)low=mid+1;else high=mid;}
+    return low;
+  }
+  function findTokenInRange(tokens,start,end,pred){
+    for(let i=firstTokenAtOrAfter(tokens,start);i<tokens.length;i++){
+      const t=tokens[i];if(t.start>=end)break;
+      if(t.end<=end&&pred(t))return t;
+    }
+    return null;
+  }
+  function findLastTokenInRange(tokens,start,end,pred){
+    let match=null;
+    for(let i=firstTokenAtOrAfter(tokens,start);i<tokens.length;i++){
+      const t=tokens[i];if(t.start>=end)break;
+      if(t.end<=end&&pred(t))match=t;
+    }
+    return match;
+  }
+  function filterTokensInRange(tokens,start,end,pred){
+    const out=[];
+    for(let i=firstTokenAtOrAfter(tokens,start);i<tokens.length;i++){
+      const t=tokens[i];if(t.start>=end)break;
+      if(t.end<=end&&pred(t))out.push(t);
+    }
+    return out;
+  }
   function parse(source, options) {
     source=String(source==null?'':source);options=options||{};
     const comments=[],tokens=[],base={ok:false,schemaVersion:SCHEMA_VERSION,source,revision:hash(source),sourceType:options.sourceType||'script',p5Version:options.p5Version||'2',nodes:[],rootIds:[],comments:[],scopes:[],diagnostics:[],metadata:null};
@@ -195,8 +224,8 @@
           const binding=a.id&&bindingInfo.roles.get(a.id)?.binding;
           n.renameable=!!binding&&!binding.exported&&!binding.unsupported&&!bindingInfo.dynamic;
           if(a.id)field(n,'name',a.id.name,'text',a.id.start,a.id.end);
-          const firstOpen=tokens.find(t=>t.start>=a.start&&t.end<=a.body.start&&t.type.label==='(');
-          const lastClose=tokens.filter(t=>t.start>=a.start&&t.end<=a.body.start&&t.type.label===')').pop();
+          const firstOpen=findTokenInRange(tokens,a.start,a.body.start,t=>t.type.label==='(');
+          const lastClose=findLastTokenInRange(tokens,a.start,a.body.start,t=>t.type.label===')');
           if(firstOpen&&lastClose)field(n,'params',source.slice(firstOpen.end,lastClose.start),'text',firstOpen.end,lastClose.start);
           field(n,'async',!!a.async,'dropdown',null,null,['false','true']);
           statementList(n,'body',a.body.body,a.body.start+1,a.body.end-1,path);break;
@@ -224,22 +253,22 @@
           if(p5&&a.arguments.length===1&&['fill','stroke','background','color','ambientMaterial','specularMaterial'].includes(name)){
             const literal=wrappedColorLiteral(a.arguments[0]);if(literal)n.colorSwatch=literal.value;
           }
-          child(n,'callee',a.callee,path,false);n.inputs.args=a.arguments.map((v,i)=>convert(v,path+'.args['+i+']',false));n.inputKinds.args='value';const ao=tokens.find(t=>t.start>=a.callee.end&&t.end<=a.end&&t.type.label==='(');if(ao)n.listRanges.args={start:ao.end,end:a.end-1,separator:', '};
+          child(n,'callee',a.callee,path,false);n.inputs.args=a.arguments.map((v,i)=>convert(v,path+'.args['+i+']',false));n.inputKinds.args='value';const ao=findTokenInRange(tokens,a.callee.end,a.end,t=>t.type.label==='(');if(ao)n.listRanges.args={start:ao.end,end:a.end-1,separator:', '};
           n.requirements={sound:/^(loadSound|soundFormats|userStartAudio|getAudioContext)$/.test(name)||/^p5\.(Oscillator|SoundFile|Envelope|FFT|Amplitude)$/.test(name),webgl:/^(box|sphere|cylinder|cone|torus|plane|ellipsoid|ambientLight|directionalLight|pointLight|spotLight|lights|noLights|ambientMaterial|specularMaterial|normalMaterial|emissiveMaterial|shininess|texture|textureMode|orbitControl|camera|perspective|ortho|rotateX|rotateY|rotateZ)$/.test(name)};break;
         }
         case 'BinaryExpression':case 'LogicalExpression':{
           n.kind=a.type==='LogicalExpression'?'logical':'binary';child(n,'left',a.left,path,false);child(n,'right',a.right,path,false);
-          const t=tokens.find(t=>t.start>=a.left.end&&t.end<=a.right.start&&t.value===a.operator);
+          const t=findTokenInRange(tokens,a.left.end,a.right.start,t=>t.value===a.operator);
           field(n,'operator',a.operator,'dropdown',t?t.start:null,t?t.end:null,a.type==='LogicalExpression'?LOGICAL:BINARY);break;
         }
         case 'AssignmentExpression':{
           n.kind='assignment';child(n,'left',a.left,path,false);child(n,'right',a.right,path,false);
-          const t=tokens.find(t=>t.start>=a.left.end&&t.end<=a.right.start&&t.value===a.operator);field(n,'operator',a.operator,'dropdown',t?t.start:null,t?t.end:null,['=','+=','-=','*=','/=','%=','**=','&&=','||=','??=','&=','|=','^=','<<=','>>=','>>>=']);break;
+          const t=findTokenInRange(tokens,a.left.end,a.right.start,t=>t.value===a.operator);field(n,'operator',a.operator,'dropdown',t?t.start:null,t?t.end:null,['=','+=','-=','*=','/=','%=','**=','&&=','||=','??=','&=','|=','^=','<<=','>>=','>>>=']);break;
         }
         case 'UnaryExpression':case 'UpdateExpression':{
           n.kind=a.type==='UnaryExpression'?'unary':'update';child(n,'argument',a.argument,path,false);n.prefix=!!a.prefix;
           const range=a.prefix?{start:a.start,end:a.argument.start}:{start:a.argument.end,end:a.end};
-          const t=tokens.find(t=>t.start>=range.start&&t.end<=range.end&&t.value===a.operator);
+          const t=findTokenInRange(tokens,range.start,range.end,t=>t.value===a.operator);
           field(n,'operator',a.operator,'dropdown',t?t.start:null,t?t.end:null,a.type==='UpdateExpression'?['++','--']:['!','-','+','~','typeof','void','delete']);break;
         }
         case 'ArrayExpression':n.kind='array';n.inputs.elements=a.elements.map((v,i)=>v?convert(v,path+'.elements['+i+']',false):null);n.inputKinds.elements='value';n.listRanges.elements={start:a.start+1,end:a.end-1,separator:', '};break;
@@ -248,9 +277,9 @@
         case 'ForStatement':{
           n.kind='for';child(n,'init',a.init,path,false);child(n,'test',a.test,path,false);child(n,'update',a.update,path,false);child(n,'body',a.body,path,true);
           const content=[a.init,a.test,a.update].filter(Boolean);
-          const semis=tokens.filter(t=>t.start>=a.start&&t.end<=a.body.start&&t.type.label===';'&&!content.some(c=>t.start>=c.start&&t.end<=c.end));
-          const opening=tokens.find(t=>t.start>=a.start&&t.end<=a.body.start&&t.type.label==='(');
-          if(opening&&semis.length===2){n.inputRanges.init={start:opening.end,end:semis[0].start};n.inputRanges.test={start:semis[0].end,end:semis[1].start};n.inputRanges.update={start:semis[1].end,end:a.body.start-1};const closing=tokens.filter(t=>t.start>=semis[1].end&&t.end<=a.body.start&&t.type.label===')').pop();if(closing)n.inputRanges.update.end=closing.start;}
+          const semis=filterTokensInRange(tokens,a.start,a.body.start,t=>t.type.label===';'&&!content.some(c=>t.start>=c.start&&t.end<=c.end));
+          const opening=findTokenInRange(tokens,a.start,a.body.start,t=>t.type.label==='(');
+          if(opening&&semis.length===2){n.inputRanges.init={start:opening.end,end:semis[0].start};n.inputRanges.test={start:semis[0].end,end:semis[1].start};n.inputRanges.update={start:semis[1].end,end:a.body.start-1};const closing=findLastTokenInRange(tokens,semis[1].end,a.body.start,t=>t.type.label===')');if(closing)n.inputRanges.update.end=closing.start;}
           break;
         }
         case 'ForOfStatement':n.kind='for_of';n.await=!!a.await;child(n,'left',a.left,path,false);child(n,'right',a.right,path,false);child(n,'body',a.body,path,true);break;
@@ -292,12 +321,22 @@
     }
     const metadata={schemaVersion:SCHEMA_VERSION,sourceHash:hash(source),nodes:nodes.map(n=>({id:n.id,kind:n.kind,path:n.path,anchor:n.anchor,rawHash:hash(n.raw),start:n.start,end:n.end}))};
     const scopes=scopeInfo.scopes.map(s=>({id:s.id,parentId:s.parent?s.parent.id:null,kind:s.kind,names:Array.from(s.names)}));
-    nodes.forEach(n=>{const visible=[];let s=scopes.find(s=>s.id===n.scopeId);while(s){for(const name of s.names)if(!visible.includes(name))visible.push(name);s=scopes.find(t=>t.id===s.parentId);}n.visibleNames=visible;});
+    const scopeById=new Map(scopes.map(s=>[s.id,s]));
+    const visibleByScope=new Map();
+    for(const s of scopes){const visible=[],seen=new Set();let cur=s;while(cur){for(const name of cur.names)if(!seen.has(name)){seen.add(name);visible.push(name);}cur=cur.parentId!=null?scopeById.get(cur.parentId):null;}visibleByScope.set(s.id,visible);}
+    nodes.forEach(n=>{n.visibleNames=visibleByScope.get(n.scopeId)||[];});
     walk(ast,a=>{const n=byAst.get(a);if(!n||!['call','p5_call','new'].includes(n.kind))return;n.functionChoices=bindingInfo.bindings.filter(b=>b.functionNode&&b.declarations.length===1&&!b.unsupported&&bindingInfo.resolve(a,b.name)===b).map(b=>{const fn=byAst.get(b.functionNode);return fn&&fn.parametersEditable?{id:fn.id,name:b.name,parameters:fn.parameters.map(p=>p.name)}:null;}).filter(Boolean);});
     return Object.assign(base,{ok:true,nodes,rootIds:virtual.inputs.root,rootRange:{start:0,end:source.length},comments:comments.map(c=>({start:c.start,end:c.end,text:c.value,kind:c.type})),scopes,metadata});
   }
   function getNode(projection,id) {
-    const n=projection.nodes.find(n=>n.id===id);if(!n)throw new Error('Unknown block: '+id);return n;
+    let cached=nodeIndexCache.get(projection);
+    if(!cached||cached.len!==projection.nodes.length){
+      const map=new Map();
+      for(const node of projection.nodes)map.set(node.id,node);
+      cached={len:projection.nodes.length,map};
+      nodeIndexCache.set(projection,cached);
+    }
+    const n=cached.map.get(id);if(!n)throw new Error('Unknown block: '+id);return n;
   }
   const splitSurrogate=(s,i)=>i>0&&i<s.length&&s.charCodeAt(i-1)>=0xD800&&s.charCodeAt(i-1)<=0xDBFF&&s.charCodeAt(i)>=0xDC00&&s.charCodeAt(i)<=0xDFFF;
   function applyPatches(source,patches) {
@@ -719,13 +758,24 @@
       if(prior.node.kind==='comment'&&range.node.attachedCommentIds&&range.node.attachedCommentIds.includes(prior.node.id)){prior.end=Math.max(prior.end,range.end);prior.node=range.node;}
       else if(range.node.kind==='comment'&&prior.node.attachedCommentIds&&prior.node.attachedCommentIds.includes(range.node.id))continue;
       else throw new Error('A stack cannot contain nested blocks');
+    }else if(prior&&range.node.kind==='comment'&&range.start>=prior.end&&/^[\t ]*$/.test(projection.source.slice(prior.end,range.start))){
+      prior.end=range.end;
     }else merged.push({...range});}
     const newline=projection.source.includes('\r\n')?'\r\n':'\n';
     const text=merged.map(r=>terminateFragment(projection.source.slice(r.start,r.end),projection,newline)).join(newline);
-    const without=applyPatches(projection.source,mergeBoundaryPatches(removalBoundaryPatches(projection,merged.map(r=>({start:r.start,end:r.end,text:''})))));
+    const removalPatches=mergeBoundaryPatches(removalBoundaryPatches(projection,merged.map(r=>({start:r.start,end:r.end,text:''}))));
+    const without=applyPatches(projection.source,removalPatches);
     const intermediate=parse(without,{sourceType:projection.sourceType,p5Version:projection.p5Version,metadata:projection.metadata});
     if(!intermediate.ok)throw new Error(intermediate.diagnostics[0].message);
-    const list=listFor(intermediate,op.parentId,op.input),index=op.index==null?list.ids.length:op.index;
+    let destParentId=op.parentId;
+    if(destination.parent){
+      let mappedStart=destination.parent.start;
+      for(const p of removalPatches){if(p.end<=destination.parent.start)mappedStart+=p.text.length-(p.end-p.start);}
+      const resolved=intermediate.nodes.find(n=>n.start===mappedStart&&n.kind===destination.parent.kind&&n.type===destination.parent.type);
+      if(!resolved)throw new Error('Unknown block: '+op.parentId);
+      destParentId=resolved.id;
+    }
+    const list=listFor(intermediate,destParentId,op.input),index=op.index==null?list.ids.length:op.index;
     const candidate=applyPatches(without,mergeBoundaryPatches(insertPatches(intermediate,list,index,text)));
     const result=parse(candidate,{sourceType:projection.sourceType,p5Version:projection.p5Version,metadata:projection.metadata});
     if(!result.ok)throw new Error(result.diagnostics[0].message);

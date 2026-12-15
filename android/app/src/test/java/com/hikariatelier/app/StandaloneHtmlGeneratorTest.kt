@@ -230,4 +230,74 @@ class StandaloneHtmlGeneratorTest {
         assertTrue(rewritten.contains("\"from './math.mjs'\""))
         assertTrue(rewritten.contains("import(\"rin-project/src/math.mjs\")"))
     }
+
+    @Test fun moduleEntryAndCoreUrlAreEscapedAgainstScriptAndHtmlBreakout() {
+        val entry = "a</script><img src=x onerror=alert(1)>/main.mjs"
+        val work = Work(
+            id = "xss-module",
+            title = "XSS Module",
+            code = "",
+            files = mutableMapOf(
+                "edit-rin.json" to """{"executionMode":"module","moduleEntry":"$entry","p5Url":"https://example.org/p5.js?a=1&b=2"}""",
+                entry to "export function setup() {}"
+            )
+        )
+        val html = StandaloneHtmlGenerator.generate(work)
+        assertFalse(html.contains("<img src=x onerror=alert(1)>"))
+        assertTrue(html.contains("\\u003c\\/script>\\u003cimg src=x onerror=alert(1)>"))
+        assertTrue(html.contains("src=\"https://example.org/p5.js?a=1&amp;b=2\""))
+    }
+
+    @Test fun existingHtmlParameterInjectionSkipsCommentedHeadTags() {
+        val work = Work(
+            id = "head-comment",
+            title = "Comment Head",
+            code = "// @rin number speed \"Speed\" 0 10 1 1\nfunction draw() {}",
+            files = mutableMapOf(
+                "index.html" to "<!doctype html><!-- <head> --><head><title>App</title></head><body></body>"
+            )
+        )
+        val html = StandaloneHtmlGenerator.generate(work)
+        assertTrue(html.startsWith("<!doctype html><!-- <head> --><head><script>window.rinParams="))
+    }
+
+    @Test fun v2ExportIncludesWebGpuAndPreservesClassicScriptOrderAndSubdirHtml() {
+        val v2Work = Work(
+            id = "v2-order",
+            title = "V2 Order",
+            code = "function setup(){}",
+            p5Version = P5_VERSION_CURRENT,
+            files = mutableMapOf(
+                "edit-rin.json" to """{"classicScriptOrder":["pre.js","sketch.js","post.js"]}""",
+                "pre.js" to "window.PRE = 1;",
+                "post.js" to "window.POST = 2;"
+            )
+        )
+        val v2Html = StandaloneHtmlGenerator.generate(v2Work)
+        assertTrue(v2Html.contains("p5.webgpu.js"))
+        assertTrue(v2Html.indexOf("window.PRE = 1;") < v2Html.indexOf("function setup(){}"))
+        assertTrue(v2Html.indexOf("function setup(){}") < v2Html.indexOf("window.POST = 2;"))
+
+        val subdirWork = Work(
+            id = "subdir-html",
+            title = "Subdir HTML",
+            code = "function draw(){}",
+            files = mutableMapOf(
+                "edit-rin.json" to """{"documentEntry":"pages/index.html"}""",
+                "pages/index.html" to "<!doctype html><html><head><link rel=\"stylesheet\" href=\"style.css\"></head><body><script src=\"app.js\"></script></body></html>",
+                "pages/style.css" to "body { color: #14687A; }",
+                "pages/app.js" to "console.log('subdir');"
+            )
+        )
+        val subdirHtml = StandaloneHtmlGenerator.generate(subdirWork)
+        assertTrue(subdirHtml.contains("body { color: #14687A; }"))
+        assertTrue(subdirHtml.contains("console.log('subdir');"))
+    }
+
+    @Test fun prepareLiveParameterSourceHandlesDoubleSlashInLabel() {
+        val src = "const speed = 1; // @slider(0, 10, 1) \"a // b\""
+        val prepared = prepareLiveParameterSource(src)
+        assertTrue(prepared.contains("let speed = 1;(window.__editRinParameterBindings"))
+        assertTrue(prepared.endsWith("// @slider(0, 10, 1) \"a // b\""))
+    }
 }

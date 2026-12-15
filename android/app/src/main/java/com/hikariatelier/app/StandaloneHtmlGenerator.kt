@@ -21,10 +21,17 @@ internal object StandaloneHtmlGenerator {
         val entryHtml = resolvedRun?.documentPath?.let { work.files[it] }
 
         return if (entryHtml != null) {
-            bundleExistingHtml(entryHtml, work.files, currentCode).let { html ->
+            bundleExistingHtml(entryHtml, work.files, currentCode, resolvedRun.documentPath).let { html ->
                 val init = parameterInitialization(work, currentCode)
-                val head = Regex("<head[^>]*>", RegexOption.IGNORE_CASE).find(html)
-                if (head != null) html.replaceRange(head.range.last + 1, head.range.last + 1, init) else init + html
+                val tags = projectHtmlTags(html)
+                val head = tags.firstOrNull { it.name == "head" && !it.closing }
+                if (head != null) {
+                    html.replaceRange(head.end, head.end, init)
+                } else {
+                    val insertion = tags.firstOrNull { it.name == "html" && !it.closing }?.end
+                        ?: Regex("<!doctype[^>]*>", RegexOption.IGNORE_CASE).find(html)?.range?.last?.plus(1) ?: 0
+                    html.replaceRange(insertion, insertion, "<head>$init</head>")
+                }
             }
         } else {
             generateNewStandaloneHtml(work, currentCode, config, resolvedRun)
@@ -38,7 +45,8 @@ internal object StandaloneHtmlGenerator {
         resolvedRun: ResolvedProjectRun?
     ): String {
         val title = escapeHtml(work.title.ifBlank { "Edit:RiN Sketch" })
-        val isV2 = work.p5Version.startsWith("2")
+        val isV2 = normalizedP5Version(work.p5Version) == P5_VERSION_CURRENT
+        val normalizedLibraries = normalizedWorkLibraries(work.libraries)
 
         val p5CoreUrl = config.p5Url ?: if (isV2) P5_V2_CDN else P5_V1_CDN
         val p5SoundUrl = if (work.p5SoundEnabled) {
@@ -46,14 +54,17 @@ internal object StandaloneHtmlGenerator {
         } else null
 
         val scripts = buildList {
-            add("<script src=\"$p5CoreUrl\"></script>")
+            add("<script src=\"${escapeHtml(p5CoreUrl)}\"></script>")
+            if (isV2 && config.p5Url == null) {
+                add("<script src=\"$P5_WEBGPU_CDN\"></script>")
+            }
             if (p5SoundUrl != null) {
                 add("<script src=\"$p5SoundUrl\"></script>")
             }
-            if (work.libraries.containsKey("matter-js")) {
+            if (normalizedLibraries.containsKey("matter-js")) {
                 add("<script src=\"$MATTER_CDN\"></script>")
             }
-            if (work.libraries.containsKey("p5.brush") && isV2) {
+            if (normalizedLibraries.containsKey("p5.brush") && isV2) {
                 add("<script src=\"$BRUSH_CDN\"></script>")
             }
             for (lib in config.libraries) {
@@ -63,26 +74,36 @@ internal object StandaloneHtmlGenerator {
         }
 
         val isModule = resolvedRun?.moduleMode == true
-        val classicAuxiliaryScripts = if (isModule) emptyList() else if (resolvedRun?.classicScripts?.isNotEmpty() == true) {
+        val orderedClassic = if (isModule) emptyList() else if (resolvedRun?.classicScripts?.isNotEmpty() == true) {
             resolvedRun.classicScripts
         } else {
             orderedClassicScriptFiles(work.files, config)
-        }.filter { it != "sketch.js" && it in work.files }
-
-        val auxiliaryInlined = classicAuxiliaryScripts.joinToString("\n") { path ->
-            val code = work.files[path].orEmpty()
-            val safeCommentPath = escapeHtml(path).replace("-->", "-- >")
-            "<!-- Project file: $safeCommentPath -->\n<script>\n${escapeScriptContent(code)}\n</script>"
         }
+        val sketchIndex = orderedClassic.indexOf("sketch.js")
+        val scriptsBeforeSketch = if (sketchIndex >= 0) orderedClassic.subList(0, sketchIndex) else orderedClassic
+        val scriptsAfterSketch = if (sketchIndex >= 0 && sketchIndex + 1 < orderedClassic.size) {
+            orderedClassic.subList(sketchIndex + 1, orderedClassic.size)
+        } else emptyList()
+
+        fun inlineClassicScripts(paths: List<String>): String = paths
+            .filter { it != "sketch.js" && it in work.files }
+            .joinToString("\n") { path ->
+                val code = work.files[path].orEmpty()
+                val safeCommentPath = escapeHtml(path).replace("-->", "-- >")
+                "<!-- Project file: $safeCommentPath -->\n<script>\n${escapeScriptContent(code)}\n</script>"
+            }
+
+        val auxiliaryBefore = inlineClassicScripts(scriptsBeforeSketch)
+        val auxiliaryAfter = inlineClassicScripts(scriptsAfterSketch)
 
         val moduleFiles = work.files + ("sketch.js" to currentCode)
         val mainScript = if (isModule) {
-            val entry = requireNotNull(resolvedRun?.modulePath)
+            val entry = requireNotNull(resolvedRun.modulePath)
             "<script>window.__editRinRegisterModuleCallbacks=c=>{" +
                 "for(const k in c)if(typeof c[k]==='function')window[k]=c[k];" +
                 "if((c.setup||c.draw)&&window.p5&&!window.p5.instance)new window.p5()};</script>\n" +
-                "<script type=\"importmap\">" + escapeScriptContent(standaloneModuleMap(moduleFiles, entry)) +
-                "</script>\n<script type=\"module\">import " + org.json.JSONObject.quote("rin-project/$entry") + ";</script>"
+                "<script type=\"importmap\">" + escapeJsonForScript(standaloneModuleMap(moduleFiles, entry)) +
+                "</script>\n<script type=\"module\">import " + escapeJsonForScript(org.json.JSONObject.quote("rin-project/$entry")) + ";</script>"
         } else "<script>\n${escapeScriptContent(currentCode)}\n</script>"
 
         return buildString {
@@ -111,12 +132,15 @@ internal object StandaloneHtmlGenerator {
             appendLine("  </style>")
             appendLine(parameterInitialization(work, currentCode))
             scripts.forEach { appendLine("  $it") }
-            if (auxiliaryInlined.isNotBlank()) {
-                appendLine(auxiliaryInlined)
+            if (auxiliaryBefore.isNotBlank()) {
+                appendLine(auxiliaryBefore)
             }
             appendLine("</head>")
             appendLine("<body>")
             appendLine(mainScript)
+            if (auxiliaryAfter.isNotBlank()) {
+                appendLine(auxiliaryAfter)
+            }
             appendLine("</body>")
             append("</html>")
         }
@@ -125,15 +149,23 @@ internal object StandaloneHtmlGenerator {
     private fun parameterInitialization(work: Work, currentCode: String): String {
         val declarations = workParameters(work.files + ("sketch.js" to currentCode))
         val json = parameterValuesJson(declarations, work.parameterValues)
-        return "<script>window.rinParams=" + escapeScriptContent(json) + ";</script>"
+        return "<script>window.rinParams=" + escapeJsonForScript(json) + ";</script>"
+    }
+
+    private fun resolveProjectRelativePath(documentPath: String?, uri: java.net.URI): String {
+        val base = documentPath?.trim()?.removePrefix("/")?.let { "/$it" } ?: "/"
+        val resolved = runCatching { java.net.URI(base).resolve(uri).path }.getOrNull() ?: uri.path.orEmpty()
+        return resolved.removePrefix("./").removePrefix("/")
     }
 
     private fun bundleExistingHtml(
         html: String,
         files: Map<String, String>,
-        mainSource: String
+        mainSource: String,
+        documentPath: String? = null
     ): String {
         val bundledLibraries = mapOf(
+            "p5.min.js" to P5_V1_CDN,
             "p5-v2.min.js" to P5_V2_CDN, "p5-v1.min.js" to P5_V1_CDN,
             "p5.sound.min.js" to P5_SOUND_V2_CDN, "p5.sound-v1.min.js" to P5_SOUND_V1_CDN,
             "matter-0.20.0.min.js" to MATTER_CDN, "p5.brush-2.2.1.js" to BRUSH_CDN,
@@ -150,8 +182,8 @@ internal object StandaloneHtmlGenerator {
                 ?: return@forEachIndexed
             // External URLs, comments and inline source must survive export verbatim.
             if (uri.isAbsolute || uri.rawAuthority != null) return@forEachIndexed
-            val src = uri.path.orEmpty().removePrefix("./").removePrefix("/")
-            val alias = src.removePrefix("$PROJECT_RUNTIME_DIRECTORY/")
+            val src = resolveProjectRelativePath(documentPath, uri)
+            val alias = uri.path.orEmpty().removePrefix("./").removePrefix("/").removePrefix("$PROJECT_RUNTIME_DIRECTORY/")
             val closing = tags.getOrNull(index + 1)?.takeIf { it.closing && it.name == "script" }
                 ?: return@forEachIndexed
             if (html.substring(tag.end, closing.start).isNotBlank()) return@forEachIndexed
@@ -182,7 +214,7 @@ internal object StandaloneHtmlGenerator {
             val rawHref = tag.text.substring(href.valueStart, href.valueEnd)
             val uri = runCatching { java.net.URI(rawHref.replace("&amp;", "&")) }.getOrNull() ?: return@forEach
             if (uri.isAbsolute || uri.rawAuthority != null) return@forEach
-            val path = uri.path.orEmpty().removePrefix("./").removePrefix("/")
+            val path = resolveProjectRelativePath(documentPath, uri)
             val css = files[path] ?: return@forEach
             val safeCss = css.replace(Regex("</style", RegexOption.IGNORE_CASE)) { "<\\/style" }
             edits += Triple(tag.start, tag.end, "<style>\n$safeCss\n</style>")
@@ -198,6 +230,10 @@ internal object StandaloneHtmlGenerator {
 
     private fun escapeScriptContent(content: String): String {
         return content.replace(Regex("</script", RegexOption.IGNORE_CASE)) { "<\\/script" }
+    }
+
+    private fun escapeJsonForScript(json: String): String {
+        return json.replace("<", "\\u003c")
     }
 
     private fun escapeHtml(text: String): String {

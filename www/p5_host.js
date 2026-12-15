@@ -949,8 +949,35 @@ window.__editRinCaptureThumbnail = async () => {
     notifyAndroid('onThumbnailReady', encoded);
   }
 };
+window.__editRinCapturePassThroughThumbnail = token => {
+  try {
+    const currentToken = window.__editRinRunToken || '';
+    if (!token || token !== currentToken || window.__editKiroRuntimeHasError) return;
+    const source = sketchCanvas();
+    if (!source || !source.width || !source.height) return;
+    const scale = Math.min(1, 480 / Math.max(source.width, source.height));
+    const copy = document.createElement('canvas');
+    copy.width = Math.max(1, Math.round(source.width * scale));
+    copy.height = Math.max(1, Math.round(source.height * scale));
+    const ctx = copy.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    ctx.drawImage(source, 0, 0, copy.width, copy.height);
+    const data = ctx.getImageData(0, 0, copy.width, copy.height).data;
+    let hasOpaque = false;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] > 0) { hasOpaque = true; break; }
+    }
+    if (!hasOpaque) return;
+    const dataUrl = copy.toDataURL('image/png');
+    const base64 = dataUrl.split(',')[1] || '';
+    if (base64) window.Android?.onPassThroughThumbnailReady?.(currentToken, base64);
+  } catch (_) {}
+};
 window.__editKiroCaptureScreenshot = async (scale = 1) => {
-  if (captureBusy) return;
+  if (captureBusy) {
+    notifyAndroid('onScreenshotError', '書き出し処理中です');
+    return;
+  }
   captureBusy = true;
   try {
     if (![1, 2, 4].includes(scale)) throw new Error('書き出し倍率が無効です');
@@ -1570,11 +1597,12 @@ window.__editKiroStartRecording = (
 
 window.__editKiroStopRecording = () => {
   const session = recordingSession;
-  if (!session) return;
+  if (!session || session.stopping) return;
+  session.stopping = true;
   try {
     clearTimeout(session.timer);
-    notifyAndroid('onRecordingSaving');
     if (session.format === 'gif') {
+      notifyAndroid('onRecordingSaving');
       clearInterval(session.captureTimer);
       if (session.gifStepFrame) { cancelHostFrame(session.gifStepFrame); session.gifStepFrame = 0; }
       session.gifStopping = true;
@@ -1588,9 +1616,12 @@ window.__editKiroStopRecording = () => {
       finishGifWhenReady(session);
       return;
     }
-    if (session.recorder.state !== 'inactive') {
-      session.recorder.stop();
+    if (!session.recorder || session.recorder.state === 'inactive') {
+      failRecording(session, '録画を完了できませんでした');
+      return;
     }
+    notifyAndroid('onRecordingSaving');
+    session.recorder.stop();
   } catch (error) {
     failRecording(session, error?.message || String(error));
   }
@@ -1925,16 +1956,20 @@ window.addEventListener('load', () => {
   window.rinDispose = disposeSketch;
 
   window.__editRinTriggerRedraw = () => {
+    let handled = false;
     for (const [instance, state] of instances) {
       if (state.ready) {
+        handled = true;
         const api = scope(instance) || window;
         if (typeof api.isLooping === 'function' && !api.isLooping()) {
           api.redraw?.();
         }
       }
     }
-    if (typeof window.redraw === 'function') {
-      try { window.redraw(); } catch (_) {}
+    if (!handled && typeof window.redraw === 'function') {
+      if (typeof window.isLooping !== 'function' || !window.isLooping()) {
+        try { window.redraw(); } catch (_) {}
+      }
     }
   };
 
@@ -2045,23 +2080,6 @@ window.addEventListener('load', () => {
     pendingWatches.clear();
   };
 
-  window.__editRinCapturePassThroughThumbnail = token => {
-    try {
-      const targetToken = token || window.__editRinRunToken || '';
-      const source = document.querySelector('canvas.p5Canvas') || document.querySelector('canvas');
-      if (!source || !source.width || !source.height) return;
-      const scale = Math.min(1, 480 / Math.max(source.width, source.height));
-      const copy = document.createElement('canvas');
-      copy.width = Math.max(1, Math.round(source.width * scale));
-      copy.height = Math.max(1, Math.round(source.height * scale));
-      const ctx = copy.getContext('2d');
-      ctx.drawImage(source, 0, 0, copy.width, copy.height);
-      const dataUrl = copy.toDataURL('image/png');
-      const base64 = dataUrl.split(',')[1] || '';
-      if (base64) window.Android?.onPassThroughThumbnailReady?.(targetToken, base64);
-    } catch (_) {}
-  };
-
   window.__editRinHotSwapCode = function(newCode) {
     try {
       (0, eval)(newCode);
@@ -2078,7 +2096,37 @@ window.addEventListener('load', () => {
       const isUrl = mime === 'url' || (typeof payload === 'string' && (payload.startsWith('http://') || payload.startsWith('https://') || payload.startsWith('blob:')));
       const resourceUrl = isUrl ? payload : ('data:' + mime + ';base64,' + payload);
       const cleanName = filename.replace(/^assets\//, '');
-      const matchName = name => typeof name === 'string' && name.trim().length > 0 && (name.includes(cleanName) || name.includes(filename) || cleanName.includes(name));
+      const stripQuery = value => String(value || '').split(/[?#]/)[0].replace(/^\.\//, '');
+      const matchName = name => {
+        if (typeof name !== 'string' || !name.trim()) return false;
+        const normalized = stripQuery(name.trim());
+        return normalized === cleanName || normalized.endsWith('/' + cleanName) ||
+          normalized === filename || normalized.endsWith('/' + filename);
+      };
+
+      const triggerRedraw = () => window.__editRinTriggerRedraw?.();
+      const updateSound = sound => {
+        try {
+          if (typeof sound.setPath === 'function') {
+            sound.setPath(resourceUrl, () => {
+              sound.load?.();
+            });
+          } else {
+            sound.url = resourceUrl;
+            sound.load?.();
+          }
+        } catch (_) {}
+      };
+      const updateFont = font => {
+        if (window.opentype && typeof window.opentype.load === 'function') {
+          window.opentype.load(resourceUrl, (err, loadedFont) => {
+            if (!err && loadedFont) {
+              font.font = loadedFont;
+              triggerRedraw();
+            }
+          });
+        }
+      };
 
       const trackedAssets = window.__editRinTrackedAssets || {
         images: new Set(),
@@ -2134,7 +2182,7 @@ window.addEventListener('load', () => {
           val.updatePixels?.();
           val.modified = true;
           val._modified = true;
-          window.__editRinTriggerRedraw?.();
+          triggerRedraw();
         };
         tempImg.src = resourceUrl;
       }
@@ -2149,30 +2197,14 @@ window.addEventListener('load', () => {
       // 4. Update tracked p5 sounds
       for (const sound of trackedAssets.sounds) {
         if (matchName(sound._rinSourcePath || sound.url || sound._url)) {
-          try {
-            if (typeof sound.setPath === 'function') {
-              sound.setPath(resourceUrl, () => {
-                sound.load?.();
-              });
-            } else {
-              sound.url = resourceUrl;
-              sound.load?.();
-            }
-          } catch (_) {}
+          updateSound(sound);
         }
       }
 
       // 5. Update tracked fonts
       for (const font of trackedAssets.fonts) {
         if (matchName(font._rinSourcePath)) {
-          if (window.opentype && typeof window.opentype.load === 'function') {
-            window.opentype.load(resourceUrl, (err, loadedFont) => {
-              if (!err && loadedFont) {
-                font.font = loadedFont;
-                window.__editRinTriggerRedraw?.();
-              }
-            });
-          }
+          updateFont(font);
         }
       }
       // Also update CSS FontFace for font files
@@ -2180,10 +2212,10 @@ window.addEventListener('load', () => {
       if (['ttf', 'otf', 'woff', 'woff2'].includes(fontExt) && typeof FontFace !== 'undefined') {
         const familyName = cleanName.substring(0, cleanName.lastIndexOf('.'));
         try {
-          const face = new FontFace(familyName, `url(${resourceUrl})`);
+          const face = new FontFace(familyName, `url(${JSON.stringify(resourceUrl)})`);
           face.load().then(loaded => {
             document.fonts?.add(loaded);
-            window.__editRinTriggerRedraw?.();
+            triggerRedraw();
           }).catch(() => {});
         } catch (_) {}
       }
@@ -2198,7 +2230,7 @@ window.addEventListener('load', () => {
                 if (item.obj && typeof item.obj === 'object') {
                   for (const k of Object.keys(item.obj)) delete item.obj[k];
                   Object.assign(item.obj, newData);
-                  window.__editRinTriggerRedraw?.();
+                  triggerRedraw();
                 }
               })
               .catch(() => {});
@@ -2216,7 +2248,7 @@ window.addEventListener('load', () => {
                 if (Array.isArray(item.arr)) {
                   item.arr.length = 0;
                   item.arr.push(...text.split(/\r\n|\r|\n/));
-                  window.__editRinTriggerRedraw?.();
+                  triggerRedraw();
                 }
               })
               .catch(() => {});
@@ -2240,37 +2272,21 @@ window.addEventListener('load', () => {
           // p5.SoundFile (has .url or .buffer and .play)
           if (typeof val.load === 'function' && typeof val.play === 'function') {
             if (matchName(val._rinSourcePath || val.url || val._url)) {
-              try {
-                if (typeof val.setPath === 'function') {
-                  val.setPath(resourceUrl, () => {
-                    val.load?.();
-                  });
-                } else {
-                  val.url = resourceUrl;
-                  val.load?.();
-                }
-              } catch (_) {}
+              updateSound(val);
             }
           }
 
           // p5.Font (has .font or .parent)
           if (val.font && typeof val.font === 'object') {
             if (matchName(val._rinSourcePath)) {
-              if (window.opentype && typeof window.opentype.load === 'function') {
-                window.opentype.load(resourceUrl, (err, loadedFont) => {
-                  if (!err && loadedFont) {
-                    val.font = loadedFont;
-                    window.__editRinTriggerRedraw?.();
-                  }
-                });
-              }
+              updateFont(val);
             }
           }
         } catch (_) {}
       }
 
       // Force redraw on paused sketches
-      window.__editRinTriggerRedraw?.();
+      triggerRedraw();
       return true;
     } catch (e) {
       console.error(e);
@@ -2279,9 +2295,13 @@ window.addEventListener('load', () => {
   };
 
   window.addEventListener('message', event => {
-    if (event.data === 'INIT_PORT' && event.ports?.[0]) {
-      activePort = event.ports[0];
-      activePort.onmessage = msgEvent => {
+    const validInit = event.data === 'INIT_PORT' || event.data === ('INIT_PORT:' + (window.__editRinRunToken || ''));
+    if (!validInit || !event.ports?.[0]) return;
+    if (activePort) return;
+    if (event.source != null) return;
+    if (event.origin && event.origin !== 'null') return;
+    activePort = event.ports[0];
+    activePort.onmessage = msgEvent => {
         const text = String(msgEvent.data || '');
         if (text.startsWith('S:')) {
           const nums = text.slice(2).split(',').map(Number);
@@ -2313,6 +2333,5 @@ window.addEventListener('load', () => {
           }
         }
       };
-    }
   });
 })();

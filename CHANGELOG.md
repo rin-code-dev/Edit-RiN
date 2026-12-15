@@ -1,5 +1,41 @@
 # Changelog
 
+## 4.4.0 — 2026-12-16
+
+## English
+
+Requires Android 11 or later.
+
+- Theme Expansion & Ordering: Added the new **Aurora** theme, separated the traditional warm paper palette into **Kinari**, refreshed **Light** with a crisp white-and-teal palette, reordered the Settings theme swatches (`System`, `Light`, `Dark`, `Kinari`, `Sumi`, `Aurora`, `Custom`), and tuned Kinari's studio top glow to remove reddish tinting.
+- Progressive Top Blur & Workspace Polish: Added Haze 2.2 progressive blur behind top overlays in the Gallery and Settings screens with a multi-stop feathered dissolve, plus refined press feedback, modal reveals, studio lighting, and bar contrast.
+- Block Editor, WebView & Security Hardening: Split block-editor helpers for cleaner maintenance, blocked dangerous subframe schemes (`file`, `content`, `intent`, `javascript`) and added `Referrer-Policy: no-referrer` in `AssetWebClient`, hardened update APK download URL validation, and strengthened standalone HTML export and work database synchronization.
+- Architecture & Test Coverage: Extracted `EditorScreenBars`, `WorkParameterCards`, `PreviewJsBridge`, `PreviewHudMetrics`, `WorkDraftController`, and `WorkPrefetchController`, and added unit tests (`AssetWebClientTest`, `UpdateApkRepositoryTest`, `WorkDatabaseTest`, `Wave2CoreTest`).
+
+Edit:RiN includes a visual JavaScript block editor built with Blockly and Acorn. Blockly is licensed under Apache-2.0, and Acorn under MIT. Third-party license texts are available in the app's License information and in the corresponding source repository.
+
+## 日本語
+
+Android 11以降に対応しています。
+
+- テーマの拡充と並び順整理: 新テーマ **Aurora（オーロラ）** を追加し、従来の生成りパレットを **生成り kinari** として独立させ、**ライト** を白と青緑基調へ刷新しました。設定画面のテーマ一覧の並び順（自動・ライト・ダーク・生成り・炭・Aurora・カスタム）を整理し、生成り背景のスタジオ光彩も和紙調へ調整しました。
+- 上部プログレッシブブラーとUI洗練: ギャラリーおよび設定画面の上部オーバーレイに Haze 2.2 を用いた滑らかなプログレッシブブラー（下端フェード改善済み）を導入し、押下フィードバック・モーダル表示・スタジオ背景照明・各種バーの視認性を磨きました。
+- ブロックエディタ・WebView・セキュリティ強化: `www/blocks/` のヘルパー分離による保守性向上、WebView サブフレームの危険スキーム遮断および `Referrer-Policy: no-referrer` 適用、アプリ更新ダウンロードURLのホスト検証強化、スタンドアロンHTML出力と作品データベース同期の堅牢化を実施しました。
+- 内部構成の整理とテスト拡充: `EditorScreenBars`・`WorkParameterCards`・`PreviewJsBridge`・`PreviewHudMetrics`・`WorkDraftController`・`WorkPrefetchController` へ責務を分離し、単体テスト（`AssetWebClientTest`・`UpdateApkRepositoryTest`・`WorkDatabaseTest`・`Wave2CoreTest`）を追加しました。
+
+Edit:RiNは、BlocklyとAcornを使用したブロック形式のJavaScript編集機能を備えています。BlocklyはApache-2.0、AcornはMITライセンスで提供されています。第三者ライセンスの全文は、アプリのライセンス情報と対応ソースのリポジトリで確認できます。
+
+## 中文
+
+需要 Android 11 或更高版本。
+
+- 主题扩展与排序整理: 新增 **Aurora** 主题，将传统米纸配色独立为 **Kinari**，将 **浅色** 主题焕新为白青色调；整理了设置页主题列表顺序（自动、浅色、深色、Kinari、墨、Aurora、自定义），并调整了 Kinari 的顶部工作室柔光以消除偏红感。
+- 顶部渐进模糊与界面打磨: 在作品库与设置页顶部叠加层引入基于 Haze 2.2 的平滑渐进模糊（优化底部边缘过渡），并细化按压反馈、弹窗动效、背景光照与工具栏对比度。
+- 积木编辑器、WebView 与安全加固: 拆分 `www/blocks/` 辅助模块提升稳定性，拦截 WebView 子帧危险协议并附加 `Referrer-Policy: no-referrer`，加强应用更新下载 URL 主机校验，并加固独立 HTML 导出与作品数据库同步。
+- 架构整理与测试扩充: 拆分 `EditorScreenBars`、`WorkParameterCards`、`PreviewJsBridge`、`PreviewHudMetrics`、`WorkDraftController` 与 `WorkPrefetchController`，并新增单元测试（`AssetWebClientTest`、`UpdateApkRepositoryTest`、`WorkDatabaseTest`、`Wave2CoreTest`）。
+
+Edit:RiN 内置基于 Blockly 与 Acorn 构建的可视化 JavaScript 积木编辑器。Blockly 采用 Apache-2.0 许可证，Acorn 采用 MIT 许可证。第三方许可证全文可在应用的许可证信息及对应源码仓库中查看。
+
+
 ## 4.3.0 — 2026-11-28
 
 ## English

@@ -153,6 +153,8 @@ internal val uiTranslations: Map<String, Pair<String, String>> by lazy(LazyThrea
     "自動実行を切り替え" to ("Toggle auto-run" to "切换自动运行"),
     "半透明表示を切り替え" to ("Toggle translucent display" to "切换半透明显示"),
     "小窓サイズを変更" to ("Change floating window size" to "更改悬浮窗大小"),
+    "小窓を展開" to ("Expand floating preview" to "展开悬浮小窗"),
+    "小窓を最小化" to ("Minimize floating preview" to "最小化悬浮小窗"),
     "作品名・タグ・コードで検索" to ("Search by title, tag, or code" to "按作品名、标签或代码搜索"),
     "アプリ情報とアップデート" to ("App information and updates" to "应用信息与更新"),
     "Android向けクリエイティブコーディング環境" to ("Creative coding environment for Android" to "面向 Android 的创意编程环境"),
@@ -1197,6 +1199,16 @@ internal val uiTranslations: Map<String, Pair<String, String>> by lazy(LazyThrea
     "新規作成" to ("Create new" to "新建"),
     "新しい作品を作成" to ("Create a new work" to "创建新作品"),
     "基本・ブロックの例・応用・自作テンプレートから作成" to
-        ("Choose from Basic, Block examples, Advanced, or Custom templates" to "从基础、积木示例、进阶或自定义模板创建")
+        ("Choose from Basic, Block examples, Advanced, or Custom templates" to "从基础、积木示例、进阶或自定义模板创建"),
+    "生成り kinari" to ("Kinari" to "生成り kinari"),
+    "炭 sumi" to ("Sumi" to "炭 sumi"),
+    "白と青を基調としたクリアな表示" to ("Clean white surfaces with crisp blue accents" to "纯白界面与清爽蓝色点缀"),
+    "温かみのある生成りと朱色のアクセント" to ("Warm paper tones with terracotta accents" to "温暖的米白纸感与朱色点缀"),
+    "炭色と生成り、朱色のアクセント" to ("Charcoal, warm paper and terracotta accents" to "炭色、米白与朱色点缀"),
+    "オーロラと深淵のダーク表示" to ("Deep obsidian with luminous aurora accents" to "深邃黑底配极光亮色点缀"),
+    "R (赤)" to ("R (Red)" to "R (红)"),
+    "G (緑)" to ("G (Green)" to "G (绿)"),
+    "B (青)" to ("B (Blue)" to "B (蓝)"),
+    "カラープリセット" to ("Color presets" to "配色预设")
     )
 }

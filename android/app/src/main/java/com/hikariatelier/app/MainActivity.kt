@@ -105,7 +105,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val settings = settingsViewModel.state
-            AppTheme(themeMode = settings.themeMode, customBackground = Color(settings.customBackground),
+            AppTheme(themeMode = settings.themeMode,
+                customBackground = Color(settings.customBackground),
                 customAccent = Color(settings.customAccent), customFont = settingsViewModel.customFontFamily,
                 ligatures = settings.fontLigatures) {
                 androidx.compose.runtime.CompositionLocalProvider(
@@ -150,6 +151,7 @@ class MainActivity : ComponentActivity() {
         if (openingInstaller) return
         fun editorCanRestart(): Boolean = sessionReady && !workManagementViewModel.workSaving &&
             !sessionViewModel.assetBusy && sessionViewModel.snapshotOperationWorkId == null &&
+            !sessionViewModel.blockEditorHasPendingInput &&
             !workManagementViewModel.hasEditsToSave() && !recordingViewModel.isPreviewRecording &&
             !recordingViewModel.isRecordingSaving && recordingViewModel.pendingRecordingFormat == null
         fun reportPendingEdits() {

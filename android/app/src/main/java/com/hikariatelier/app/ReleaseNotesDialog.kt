@@ -46,6 +46,35 @@ internal data class ReleaseNote(
 
 internal val APP_RELEASE_NOTES = listOf(
     ReleaseNote(
+        versionName = "4.4.0",
+        versionCode = 44,
+        titleEn = "What's New in v4.4.0",
+        titleJa = "v4.4.0 の更新内容",
+        features = listOf(
+            ReleaseFeature(
+                iconRes = R.drawable.ic_tune,
+                titleEn = "Aurora & Kinari Themes and Crisp Light",
+                titleJa = "Aurora・生成り・新ライトテーマと並び順整理",
+                descEn = "Added the Aurora theme, separated Kinari as its own warm paper theme, refreshed Light, and reordered theme swatches in Settings.",
+                descJa = "新テーマ「Aurora」と独立した「生成り kinari」、白基調の「ライト」を揃え、設定画面のテーマ並び順を整理しました。"
+            ),
+            ReleaseFeature(
+                iconRes = R.drawable.ic_fullscreen,
+                titleEn = "Smooth Progressive Top Blur",
+                titleJa = "上部オーバーレイの滑らかなプログレッシブブラー",
+                descEn = "Added Haze 2.2 progressive blur behind top toolbars in the Gallery and Settings screens with a feathered bottom dissolve.",
+                descJa = "作品ギャラリーと設定画面の上部バー背後に、境目が自然に溶け消えるプログレッシブブラーを導入しました。"
+            ),
+            ReleaseFeature(
+                iconRes = R.drawable.ic_code,
+                titleEn = "WebView, Update & Storage Hardening",
+                titleJa = "WebView・更新・保存の安全性と内部構造の強化",
+                descEn = "Hardened WebView subframe navigation and update URL checks, improved standalone HTML export and DB sync, and refined block-editor helpers.",
+                descJa = "WebViewやアプリ更新URLの検証強化、HTML出力とDB同期の堅牢化、ブロックエディタ補助の整理とテスト拡充を行いました。"
+            )
+        )
+    ),
+    ReleaseNote(
         versionName = "4.3.0",
         versionCode = 43,
         titleEn = "What's New in v4.3.0",

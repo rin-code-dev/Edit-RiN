@@ -33,7 +33,7 @@ private data class WorkEntry(val id: String, val file: String, val metadata: Wor
 private data class WorkIndex(val json: String, val entries: List<WorkEntry>, val activeId: String, val completeSummaries: Boolean)
 private class LoadedWorkIndex(
     val index: WorkIndex, var store: WorkStore, val source: String,
-    val primaryText: String?, val saved: MutableMap<String, SavedWork>,
+    var primaryText: String?, val saved: MutableMap<String, SavedWork>,
     val deferred: MutableSet<String> = mutableSetOf()
 )
 
@@ -266,6 +266,7 @@ internal class SplitWorkStore(
                 } else work
             }
             val values = persisted.associate { it.id to SavedWork.of(it) }
+            val writtenToDb = mutableListOf<Pair<Work, String>>()
             val entries = persisted.map { work ->
                 val existing = oldEntries[work.id]
                 if (existing != null && previous?.saved?.get(work.id) == values[work.id]) {
@@ -280,12 +281,17 @@ internal class SplitWorkStore(
                         created += name
                         check(documents.write(name, json) && documents.read(name) == json)
                     }
-                    database?.let { runCatching { it.syncWork(work, name) } }
+                    writtenToDb += work to name
                     WorkEntry(work.id, name, work, work.assets.values.map { it.hash }.toSet())
                 }
             }
             val next = encodeIndex(persisted, entries, activeId)
-            if (previous?.index?.json == next.json) return WorkSaveResult.Saved
+            if (previous?.index?.json == next.json) {
+                database?.let { dbHelper ->
+                    writtenToDb.forEach { (work, name) -> runCatching { dbHelper.syncWork(work, name) } }
+                }
+                return WorkSaveResult.Saved
+            }
             when (commitIndex(next.json, previous)) {
                 WorkSaveResult.Conflict -> { conflict = true; return WorkSaveResult.Conflict }
                 WorkSaveResult.Failed -> return WorkSaveResult.Failed
@@ -293,22 +299,11 @@ internal class SplitWorkStore(
             }
             committed = true
             database?.let { dbHelper ->
+                writtenToDb.forEach { (work, name) -> runCatching { dbHelper.syncWork(work, name) } }
                 val currentIds = persisted.map { it.id }.toSet()
                 val deletedIds = oldEntries.keys.filter { it !in currentIds }
                 if (deletedIds.isNotEmpty()) {
-                    runCatching {
-                        val db = dbHelper.writableDatabase
-                        db.beginTransactionNonExclusive()
-                        try {
-                            for (delId in deletedIds) {
-                                db.delete("works_meta", "id = ?", arrayOf(delId))
-                                db.delete("works_fts", "work_id = ?", arrayOf(delId))
-                            }
-                            db.setTransactionSuccessful()
-                        } finally {
-                            db.endTransaction()
-                        }
-                    }
+                    runCatching { dbHelper.deleteWorks(deletedIds) }
                 }
             }
             val stillDeferred = persisted.filterNot { it.bodyLoaded }.map { it.id }.toMutableSet()
@@ -344,7 +339,10 @@ internal class SplitWorkStore(
             if (previous?.source == INDEX) {
                 if (documents.exists(BACKUP_INDEX) && !documents.delete(BACKUP_INDEX)) return WorkSaveResult.Failed
                 if (!documents.rename(INDEX, BACKUP_INDEX)) return WorkSaveResult.Failed
-            } else if (documents.exists(INDEX) && !documents.delete(INDEX)) return WorkSaveResult.Failed
+            } else if (documents.exists(INDEX)) {
+                if (!documents.delete(INDEX)) return WorkSaveResult.Failed
+                previous?.primaryText = null
+            }
             promotionAttempted = true
             promoted = documents.rename(PENDING_INDEX, INDEX)
             if (!promoted || documents.read(INDEX) != json) return WorkSaveResult.Failed
@@ -354,7 +352,7 @@ internal class SplitWorkStore(
         finally {
             if (promotionAttempted && !verified) runCatching {
                 if (promoted && documents.exists(INDEX)) check(documents.delete(INDEX))
-                if (!documents.exists(INDEX) && documents.exists(BACKUP_INDEX)) check(documents.rename(BACKUP_INDEX, INDEX))
+                if (previous?.source == INDEX && !documents.exists(INDEX) && documents.exists(BACKUP_INDEX)) check(documents.rename(BACKUP_INDEX, INDEX))
             }
             runCatching { if (documents.exists(PENDING_INDEX)) documents.delete(PENDING_INDEX) }
         }

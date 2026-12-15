@@ -1,6 +1,6 @@
 'use strict';
 /* This worker parses source as data. It never executes user JavaScript. */
-importScripts('./vendor/acorn.js', './catalogue.js', './core.js', './authoring.js', './easy.js');
+importScripts('./vendor/acorn.js', './catalogue.js', './core.js', './authoring.js', './easy-helpers.js', './easy.js');
 self.onmessage = function (event) {
   const request = event.data || {};
   try {

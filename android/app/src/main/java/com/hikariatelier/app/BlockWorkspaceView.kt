@@ -307,8 +307,8 @@ internal fun BlockWorkspaceView(
     var displayPreferences by remember(presentationStore) { mutableStateOf(presentationStore.displayPreferences()) }
     var easyMode by remember(presentationStore) { mutableStateOf(presentationStore.easyMode()) }
     var easyHintDismissed by remember(presentationStore) { mutableStateOf(presentationStore.easyModeHintDismissed()) }
-    val restoredViewport = remember(work.id) { session.blockEditorViewport(work.id) ?: presentationStore.viewport(work.id) }
     var generation by remember(work.id) { mutableStateOf(0) }
+    val restoredViewport = remember(work.id, generation) { session.blockEditorViewport(work.id) ?: presentationStore.viewport(work.id) }
     var hostFailure by remember(work.id) { mutableStateOf(false) }
     var hostReady by remember(work.id, generation) { mutableStateOf(false) }
     val chrome = remember(work.id, generation) { BlockEditorChromeModel() }
@@ -356,7 +356,7 @@ internal fun BlockWorkspaceView(
             .put("onErrorContainer", colors.onErrorContainer.toHexCss())
     }
     val payload = remember(work.id, source, metadata, revision, language, dark, themeJson, readOnly,
-        work.p5Version, work.p5SoundEnabled, work.assets.toMap(), sourceType, displayPreferences, easyMode) {
+        work.p5Version, work.p5SoundEnabled, work.assets.toMap(), sourceType, displayPreferences, easyMode, restoredViewport) {
         JSONObject().put("type", "load").put("workId", work.id).put("file", "sketch.js")
             .put("nativeChrome", true)
             .put("easyMode", easyMode)
@@ -368,8 +368,6 @@ internal fun BlockWorkspaceView(
             .put("p5Version", work.p5Version).put("soundEnabled", work.p5SoundEnabled)
             .put("assets", JSONArray().apply { work.assets.forEach { (name, asset) ->
                 put(JSONObject().put("name", name).put("mime", asset.mime))
-            } }).put("errors", JSONArray().apply { errors.forEach { error ->
-                put(JSONObject().put("line", error.line).put("message", error.message))
             } })
     }
     val host = remember(work.id, generation) {
@@ -410,8 +408,8 @@ internal fun BlockWorkspaceView(
                         session.currentBlockEditorState(owner), session.currentBlockDocumentRevision(owner),
                         (message.opt("requestId") as? String)?.takeIf { it.isNotBlank() }, requestedRevision)
                 }
-                "toggleFullscreen" -> scope.launch {
-                    if (session.flushBlockEditor() && currentAction(requireEditable = false)) {
+                "toggleFullscreen" -> if (currentAction(requireEditable = false)) scope.launch {
+                    if (session.flushBlockEditor() && session.canApplyBlockAction(owner, activation, expectedRevision = null, requireEditable = false)) {
                         session.blockSplitView = !session.blockSplitView
                     }
                 }
@@ -420,14 +418,20 @@ internal fun BlockWorkspaceView(
                         currentOpenCode(message.optInt("start", 0), message.optInt("end", 0))
                     }
                 }
-                "openRuntime" -> if (!currentReadOnly) scope.launch {
-                    if (session.flushBlockEditor() && currentAction(requireEditable = true)) { currentOpenRuntime() }
+                "openRuntime" -> if (!currentReadOnly && currentAction(requireEditable = true)) scope.launch {
+                    if (session.flushBlockEditor() && session.canApplyBlockAction(owner, activation, expectedRevision = null, requireEditable = true) && !currentReadOnly) {
+                        currentOpenRuntime()
+                    }
                 }
-                "undo" -> if (!currentReadOnly) scope.launch {
-                    if (session.flushBlockEditor() && currentAction(requireEditable = true)) currentUndo()
+                "undo" -> if (!currentReadOnly && currentAction(requireEditable = true)) scope.launch {
+                    if (session.flushBlockEditor() && session.canApplyBlockAction(owner, activation, expectedRevision = null, requireEditable = true) && !currentReadOnly) {
+                        currentUndo()
+                    }
                 }
-                "redo" -> if (!currentReadOnly) scope.launch {
-                    if (session.flushBlockEditor() && currentAction(requireEditable = true)) currentRedo()
+                "redo" -> if (!currentReadOnly && currentAction(requireEditable = true)) scope.launch {
+                    if (session.flushBlockEditor() && session.canApplyBlockAction(owner, activation, expectedRevision = null, requireEditable = true) && !currentReadOnly) {
+                        currentRedo()
+                    }
                 }
                 "retry" -> { hostFailure = false; generation++ }
             }
@@ -454,18 +458,18 @@ internal fun BlockWorkspaceView(
             host.view.setBackgroundColor(surfaceArgb)
         }
     }
-    LaunchedEffect(payload, hostFailure) {
+    LaunchedEffect(host, payload, hostFailure) {
         if (!hostFailure) {
             host.update(payload)
         }
     }
     val isFullscreenWorkspace = !session.blockSplitView
-    LaunchedEffect(isFullscreenWorkspace, hostFailure, hostReady) {
+    LaunchedEffect(host, isFullscreenWorkspace, hostFailure, hostReady) {
         if (!hostFailure) {
             host.setFullscreen(isFullscreenWorkspace)
         }
     }
-    LaunchedEffect(errors, hostReady, hostFailure) {
+    LaunchedEffect(host, errors, hostReady, hostFailure) {
         if (!hostFailure && hostReady) {
             val jsonErrors = JSONArray().apply {
                 errors.forEach { error ->

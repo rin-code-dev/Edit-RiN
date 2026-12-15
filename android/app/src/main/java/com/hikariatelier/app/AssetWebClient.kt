@@ -56,7 +56,10 @@ internal class AssetWebClient(
     }
 
     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-        if (request?.isForMainFrame != true) return false
+        if (request?.isForMainFrame != true) {
+            val scheme = request?.url?.scheme?.lowercase()
+            return scheme in setOf("file", "content", "intent", "javascript")
+        }
         val state = snapshot()
         val relative = projectPathFromUrl(request.url.toString(), state.token)
         if (relative == "p5_runner.html" || relative != null && isHtmlProjectFile(relative) && relative in state.virtualFiles) return false
@@ -94,14 +97,16 @@ internal class AssetWebClient(
                     "UTF-8",
                     200,
                     "OK",
-                    mapOf("Content-Length" to bytes.size.toString(), "Cache-Control" to "no-store"),
+                    mapOf("Content-Length" to bytes.size.toString(), "Cache-Control" to "no-store", "Referrer-Policy" to "no-referrer"),
                     ByteArrayInputStream(bytes)
                 )
             }
             state.virtualFileBytes(relative)?.let { bytes ->
+                val mime = projectTextMimeType(relative)
                 val headers = mutableMapOf("Content-Length" to bytes.size.toString(), "Cache-Control" to "no-store")
+                if (mime == "text/html") headers["Referrer-Policy"] = "no-referrer"
                 if ("$relative.map" in state.virtualFiles) headers["SourceMap"] = projectFileUrl(state.token, "$relative.map")
-                return WebResourceResponse(projectTextMimeType(relative), "UTF-8", 200, "OK", headers, ByteArrayInputStream(bytes))
+                return WebResourceResponse(mime, "UTF-8", 200, "OK", headers, ByteArrayInputStream(bytes))
             }
             when (relative) {
                 "p5_runner.html" -> {
@@ -111,7 +116,7 @@ internal class AssetWebClient(
                         "UTF-8",
                         200,
                         "OK",
-                        mapOf("Content-Length" to bytes.size.toString(), "Cache-Control" to "no-store"),
+                        mapOf("Content-Length" to bytes.size.toString(), "Cache-Control" to "no-store", "Referrer-Policy" to "no-referrer"),
                         ByteArrayInputStream(bytes)
                     )
                 }
@@ -126,7 +131,7 @@ internal class AssetWebClient(
                         "OK",
                         mapOf(
                             "Content-Length" to bytes.size.toString(),
-                            "Cache-Control" to "public, max-age=31536000, immutable"
+                            "Cache-Control" to "no-store"
                         ),
                         ByteArrayInputStream(bytes)
                     )

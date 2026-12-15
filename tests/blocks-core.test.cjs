@@ -423,3 +423,74 @@ test('parameters, brush, and physics templates and example project cleanly witho
  assert.ok(paramExample);
  assert.equal(core.parse(paramExample.source).ok, true);
 });
+
+test('moveStack targets the intended container when identical sibling blocks exist', () => {
+ const source = 'function draw() {\n  a();\n  if (x) { c(); }\n  if (x) { c(); }\n}';
+ const p = parse(source);
+ const aStmt = p.nodes.find(n => n.kind === 'expression_statement' && n.raw === 'a();');
+ const ifs = p.nodes.filter(n => n.kind === 'if');
+ assert.equal(ifs.length, 2);
+
+ const firstBlockId = ifs[0].inputs.consequent;
+ const secondBlockId = ifs[1].inputs.consequent;
+
+ const firstMove = core.proposePatch(p, {
+  type: 'move',
+  ids: [aStmt.id],
+  parentId: firstBlockId,
+  input: 'body',
+  index: 0
+ });
+ assert.equal(firstMove.ok, true, firstMove.error);
+ assert.match(firstMove.source, /if \(x\) \{\s*a\(\);\s*c\(\);\s*\}\s*if \(x\) \{ c\(\); \}/);
+
+ const secondMove = core.proposePatch(p, {
+  type: 'move',
+  ids: [aStmt.id],
+  parentId: secondBlockId,
+  input: 'body',
+  index: 0
+ });
+ assert.equal(secondMove.ok, true, secondMove.error);
+ assert.match(secondMove.source, /if \(x\) \{ c\(\); \}\s*if \(x\) \{\s*a\(\);\s*c\(\);\s*\}/);
+});
+
+test('moveStack keeps same-line trailing @slider comment attached on the same line', () => {
+ const source = 'let speed = 1; // @slider(0, 5, 0.1) "Speed"\nlet other = 2;\n';
+ const p = core.parse(source);
+ const varNode = p.nodes.find(n => n.id === p.rootIds[0]);
+ const commentNode = p.nodes.find(n => n.kind === 'comment');
+ assert.ok(varNode && commentNode);
+ const moved = core.proposePatch(p, {
+  type: 'move',
+  ids: [varNode.id, commentNode.id],
+  parentId: null,
+  input: 'root',
+  index: 1
+ });
+ assert.equal(moved.ok, true, moved.error);
+ assert.equal(moved.source.trim(), 'let other = 2;\nlet speed = 1; // @slider(0, 5, 0.1) "Speed"');
+});
+
+test('320+ statement sketch parses, resolves getNode/visibleNames/functionChoices, and patches cleanly', () => {
+ const lines = ['function helper(v) { return v + 1; }'];
+ for (let i = 0; i < 320; i++) {
+  lines.push(`let x${i} = helper(${i}) + ${i % 7};`);
+ }
+ const source = lines.join('\n') + '\n';
+ const proj = core.parse(source);
+ assert.equal(proj.ok, true);
+ assert.equal(proj.rootIds.length, 321);
+ const lastStmt = proj.nodes.find(n => n.id === proj.rootIds[proj.rootIds.length - 1]);
+ assert.equal(lastStmt.kind, 'variable_declaration');
+ const callNode = proj.nodes.find(n => n.kind === 'call' && n.calleeName === 'helper');
+ assert.ok(callNode);
+ assert.ok(callNode.visibleNames.includes('helper'));
+ assert.ok(callNode.functionChoices.some(c => c.name === 'helper'));
+ const patched = core.proposePatch(proj, {
+  type: 'delete',
+  ids: [lastStmt.id]
+ });
+ assert.equal(patched.ok, true, patched.error);
+ assert.equal(core.parse(patched.source).rootIds.length, 320);
+});

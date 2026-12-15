@@ -143,3 +143,78 @@ test('all WorkTemplate.kt BLOCKS templates parse cleanly in fixed and responsive
     }
   }
 });
+
+test('easy mode radial_loop and grid_loop bodies target BlockStatement for valid insertions', () => {
+  const source = [
+    'function draw() {',
+    '  push();',
+    '  translate(200, 200);',
+    '  for (let i = 0; i < 6; i++) {',
+    '    rotate(TWO_PI / 6);',
+    '    circle(40, 0, 12);',
+    '  }',
+    '  pop();',
+    '  for (let gy = 0; gy < 3; gy++) {',
+    '    for (let gx = 0; gx < 3; gx++) {',
+    '      push();',
+    '      translate(((gx + 0.5) * width) / 3, ((gy + 0.5) * height) / 3);',
+    '      rect(0, 0, 20, 20);',
+    '      pop();',
+    '    }',
+    '  }',
+    '}'
+  ].join('\n');
+  const proj = core.parse(source);
+  const graph = easy.buildEasyGraph(proj, { language: 'ja' });
+  const drawChildren = graph.roots[0].items[0].bodies.body.children;
+  const radial = drawChildren.find(c => c.easyKind === 'radial_loop');
+  const grid = drawChildren.find(c => c.easyKind === 'grid_loop');
+  assert.ok(radial && grid);
+
+  const radialDest = easy.resolveBodyInsertion(proj, radial.bodies.body, 1);
+  const radialIns = core.proposePatch(proj, {
+    type: 'insert',
+    parentId: radialDest.parentId,
+    input: radialDest.input,
+    index: radialDest.index,
+    source: 'fill("#ff0000");'
+  });
+  assert.equal(radialIns.ok, true, radialIns.error);
+  assert.match(radialIns.source, /circle\(40, 0, 12\);\s*fill\("#ff0000"\);/);
+
+  const gridDest = easy.resolveBodyInsertion(proj, grid.bodies.body, 1);
+  const gridIns = core.proposePatch(proj, {
+    type: 'insert',
+    parentId: gridDest.parentId,
+    input: gridDest.input,
+    index: gridDest.index,
+    source: 'stroke("#00ff00");'
+  });
+  assert.equal(gridIns.ok, true, gridIns.error);
+  assert.match(gridIns.source, /rect\(0, 0, 20, 20\);\s*stroke\("#00ff00"\);/);
+});
+
+test('proposeTrailColorEdit updates RGB numeric literals cleanly without extra parentheses', () => {
+  const source = 'function draw() {\n  background(10, 14, 26, 36);\n}\n';
+  const proj = core.parse(source);
+  const graph = easy.buildEasyGraph(proj, { language: 'ja' });
+  const trail = graph.roots[0].items[0].bodies.body.children[0];
+  assert.equal(trail.easyKind, 'trail_bg');
+  const res = easy.proposeTrailColorEdit(proj, trail, '#112233');
+  assert.equal(res.ok, true, res.error);
+  assert.equal(res.source, 'function draw() {\n  background(17, 34, 51, 36);\n}\n');
+});
+
+test('buildEasyGraph handles 320+ statements with attached @rin comments cleanly', () => {
+  const body = ['// @rin slider(0, 10, 1)\nlet step = 1;'];
+  for (let i = 0; i < 320; i++) {
+    body.push(`circle(${i % 400}, ${(i * 3) % 400}, 10);`);
+  }
+  const source = `function draw() {\n  ${body.join('\n  ')}\n}\n`;
+  const proj = core.parse(source);
+  assert.equal(proj.ok, true);
+  const graph = easy.buildEasyGraph(proj, { language: 'ja' });
+  assert.equal(graph.ok, true);
+  assert.equal(graph.roots.length, 1);
+  assert.equal(graph.roots[0].items[0].bodies.body.children.length, 321);
+});

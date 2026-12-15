@@ -44,9 +44,9 @@ import org.json.JSONObject
  * - Uses `WebMessagePort` for low-overhead 60fps sensor and live watch (`// ?`) streaming.
  */
 internal class PreviewController(
-    private val activity: ComponentActivity,
+    internal val activity: ComponentActivity,
     val assetStorage: AssetStorage,
-    private val models: EditorModels
+    internal val models: EditorModels
 ) {
     val performance = PerformanceMonitor(activity.window)
     val images = PreviewImageRepository(activity.cacheDir, activity.assets, activity.lifecycleScope, performance.measurements)
@@ -54,22 +54,24 @@ internal class PreviewController(
     val watchValues = mutableStateMapOf<Int, String>()
     var runInput by mutableStateOf<PreviewRunInput?>(null)
         private set
-    private val transfer = RecordingTransfer(File(activity.cacheDir, "recording-transfer"))
-    private val screenshotTransfer = RecordingTransfer(File(activity.cacheDir, "screenshot-transfer"))
-    private val fileTransfer = RecordingTransfer(File(activity.cacheDir, "sketch-download-transfer"), allowEmpty = true)
-    private val fileTransferLock = Any()
-    private var fileTransferMetadata: SketchDownloadMetadata? = null
+    internal val transfer = RecordingTransfer(File(activity.cacheDir, "recording-transfer"))
+    internal val screenshotTransfer = RecordingTransfer(File(activity.cacheDir, "screenshot-transfer"))
+    internal val fileTransfer = RecordingTransfer(File(activity.cacheDir, "sketch-download-transfer"), allowEmpty = true)
+    internal val fileTransferLock = Any()
+    internal var fileTransferMetadata: SketchDownloadMetadata? = null
     var generation by mutableIntStateOf(0)
         private set
     var isLoading by mutableStateOf(false)
         private set
     var loadingThumbnail by mutableStateOf<android.graphics.Bitmap?>(null)
         private set
-    private var runStartedAt = 0L
+    internal var runStartedAt = 0L
     private var prepared = false
     private var preparationJob: Job? = null
-    private var loadingFallbackJob: Job? = null
+    internal var loadingFallbackJob: Job? = null
     private var passThroughThumbJob: Job? = null
+    internal var screenshotWatchdogJob: Job? = null
+    private var visualReadyToken: String? = null
     var webView: WebView? = null
         private set
     private var controlPort: WebMessagePort? = null
@@ -78,7 +80,7 @@ internal class PreviewController(
     var showHud by mutableStateOf(false)
         private set
     var hudMetrics by mutableStateOf<PreviewHudMetrics?>(null)
-        private set
+        internal set
     private var pausedState by mutableStateOf(false)
     private var activityActive = true
     var isPaused: Boolean
@@ -87,12 +89,12 @@ internal class PreviewController(
             pausedState = value
             updateSensorPlayback()
         }
-    @Volatile private var disposed = false
-    @Volatile private var captureForShareCard = false
+    @Volatile internal var disposed = false
+    @Volatile internal var captureForShareCard = false
     var screenshotBusy by mutableStateOf(false)
-        private set
+        internal set
 
-    private val sensors = PreviewSensors(activity) { alpha, beta, gamma, ax, ay, az, gx, gy, gz ->
+    internal val sensors = PreviewSensors(activity) { alpha, beta, gamma, ax, ay, az, gx, gy, gz ->
         if (!disposed && !isPaused && session.isCurrent(session.assets.token)) {
             val port = controlPort
             if (port != null && portToken == session.assets.token) {
@@ -107,7 +109,7 @@ internal class PreviewController(
     }
     private val downloads = ViewModelProvider(activity)[SketchDownloadsViewModel::class.java]
     val executionCoordinator = PreviewExecutionCoordinator()
-    private val browserFeatures = PreviewBrowserFeatures(
+    internal val browserFeatures = PreviewBrowserFeatures(
         activity,
         currentOwner = { session.assets.token.takeIf { !disposed && session.isCurrent(it) } },
         currentView = { webView },
@@ -120,9 +122,11 @@ internal class PreviewController(
         downloads.results.collect { result ->
             if (!disposed) {
                 val message = text(if (result.saved) "ファイルを保存しました" else "ファイルを保存できませんでした")
-                downloadToast?.cancel()
-                downloadToast = Toast.makeText(activity, "$message: ${result.metadata.name}", Toast.LENGTH_SHORT)
-                    .also { it.show() }
+                if (result.saved) {
+                    downloadToast?.cancel()
+                    downloadToast = Toast.makeText(activity, "$message: ${result.metadata.name}", Toast.LENGTH_SHORT)
+                        .also { it.show() }
+                }
                 if (session.isCurrent(result.metadata.owner)) {
                     evaluate("window.__editRinFileDownloadResult?.(${JSONObject.quote(result.metadata.id)},${result.saved},${JSONObject.quote(message)})")
                 }
@@ -130,20 +134,28 @@ internal class PreviewController(
         }
     }
 
-    private fun text(source: String): String {
+    init {
+        activity.lifecycleScope.launch(Dispatchers.IO) {
+            transfer.cleanOrphanedFiles()
+            screenshotTransfer.cleanOrphanedFiles()
+            fileTransfer.cleanOrphanedFiles()
+        }
+    }
+
+    internal fun text(source: String): String {
         val language = ConfigurationCompat.getLocales(activity.resources.configuration)[0]?.language ?: "en"
         return translateUi(source, resolveUiLanguage(models.settings.appLanguage, language))
     }
 
-    private fun onMain(action: () -> Unit) {
+    internal fun onMain(action: () -> Unit) {
         activity.runOnUiThread { if (!disposed) action() }
     }
 
-    private fun onMain(token: String, action: () -> Unit) {
+    internal fun onMain(token: String, action: () -> Unit) {
         onMain { if (session.isCurrent(token)) action() }
     }
 
-    private fun append(level: ConsoleLevel, message: String, line: Int? = null, file: String? = null) {
+    internal fun append(level: ConsoleLevel, message: String, line: Int? = null, file: String? = null) {
         models.console.append(level, message, line, file, session.workId)
         if (level == ConsoleLevel.ERROR) {
             loadingFallbackJob?.cancel()
@@ -152,6 +164,7 @@ internal class PreviewController(
             isError = true
             sensors.stop()
             models.console.showConsole = true
+            executionCoordinator.notifyError(session.assets.token, message)
         }
     }
 
@@ -187,8 +200,9 @@ internal class PreviewController(
         }
         val updates = pendingParameterUpdates.toMap()
         pendingParameterUpdates.clear()
+        val token = session.assets.token
         val port = controlPort
-        if (port != null && portToken == session.assets.token) {
+        if (port != null && portToken == token && session.isCurrent(token)) {
             var allSent = true
             for ((paramName, jsonVal) in updates) {
                 if (runCatching { port.postMessage(WebMessage("P:$paramName:$jsonVal")) }.isFailure) {
@@ -198,7 +212,12 @@ internal class PreviewController(
             }
             if (allSent) return
         }
+        if (!session.isCurrent(token)) return
+        val quotedToken = JSONObject.quote(token)
         val script = buildString {
+            append("if(window.__editRinRunToken === ")
+            append(quotedToken)
+            append("){")
             updates.forEach { (paramName, jsonVal) ->
                 append("window.__editRinSetParameter?.(")
                 append(JSONObject.quote(paramName))
@@ -206,6 +225,7 @@ internal class PreviewController(
                 append(jsonVal)
                 append(");")
             }
+            append('}')
         }
         evaluate(script)
     }
@@ -237,7 +257,8 @@ internal class PreviewController(
 
     fun requestScreenshot(forShareCard: Boolean = false, scale: Int = 1) {
         if (disposed || webView == null || screenshotBusy || recording.screenshotSaving) return
-        if (!session.isCurrent(session.assets.token)) {
+        val token = session.assets.token
+        if (!session.isCurrent(token)) {
             Toast.makeText(activity, text("プレビューの準備ができてから、もう一度お試しください"), Toast.LENGTH_LONG).show()
             return
         }
@@ -248,9 +269,19 @@ internal class PreviewController(
         }
         screenshotBusy = true
         captureForShareCard = forShareCard
+        screenshotWatchdogJob?.cancel()
+        screenshotWatchdogJob = activity.lifecycleScope.launch {
+            delay(15_000L)
+            if (!disposed && screenshotBusy && session.isCurrent(token)) {
+                screenshotBusy = false
+                captureForShareCard = false
+                Toast.makeText(activity, text("プレビューの準備ができてから、もう一度お試しください"), Toast.LENGTH_LONG).show()
+            }
+        }
+        val expected = JSONObject.quote(token)
         evaluate(
-            "if (typeof window.__editKiroCaptureScreenshot === 'function') { window.__editKiroCaptureScreenshot($scale); } " +
-                "else { window.Android?.onScreenshotError('${session.assets.token}', 'プレビューの準備ができてから再度お試しください'); }"
+            "if (window.__editRinRunToken === $expected && typeof window.__editKiroCaptureScreenshot === 'function') { window.__editKiroCaptureScreenshot($scale); } " +
+                "else { window.Android?.onScreenshotError?.($expected, 'プレビューの準備ができてから再度お試しください'); }"
         )
     }
 
@@ -331,7 +362,7 @@ internal class PreviewController(
         return PreviewExecutionResult.Accepted(input.token, input.workId)
     }
 
-    private fun setupWebMessagePort(view: WebView, token: String) {
+    internal fun setupWebMessagePort(view: WebView, token: String) {
         runCatching {
             controlPort?.close()
             val channel = view.createWebMessageChannel()
@@ -365,11 +396,11 @@ internal class PreviewController(
             })
             controlPort = nativePort
             portToken = token
-            view.postWebMessage(WebMessage("INIT_PORT", arrayOf(jsPort)), Uri.parse(PREVIEW_ORIGIN))
+            view.postWebMessage(WebMessage("INIT_PORT:$token", arrayOf(jsPort)), Uri.parse(PREVIEW_ORIGIN))
         }
     }
 
-    private fun applyWatchBatchJson(json: String, token: String? = null) {
+    internal fun applyWatchBatchJson(json: String, token: String? = null) {
         if (disposed) return
         runCatching {
             val obj = JSONObject(json)
@@ -394,7 +425,10 @@ internal class PreviewController(
     }
 
     fun hotSwapCode(code: String): Boolean {
+        if (disposed) return false
+        val token = runInput?.token ?: session.assets.token
         val port = controlPort ?: return false
+        if (portToken != token || !session.isCurrent(token)) return false
         return try {
             val instrumented = instrumentInlineWatchComments(code)
             port.postMessage(WebMessage("H:$instrumented"))
@@ -410,7 +444,9 @@ internal class PreviewController(
         mime: String = "",
         dataOrUrl: String = ""
     ): Boolean {
+        if (disposed) return false
         val token = runInput?.token ?: session.assets.token
+        if (!session.isCurrent(token)) return false
         val normalized = filename.removePrefix("assets/")
 
         val resolvedAsset = asset ?: currentWork()?.assets?.get(normalized) ?: currentWork()?.assets?.get("assets/$normalized")
@@ -426,14 +462,16 @@ internal class PreviewController(
             dataOrUrl.startsWith("blob:") || mime == "url"
 
         val port = controlPort
-        if (port == null) {
+        if (port == null || portToken != token) {
             val evalPayload = when {
                 isUrl -> dataOrUrl
                 dataOrUrl.isBlank() -> "${projectFileUrl(token, normalized)}?_rin_t=${SystemClock.elapsedRealtime()}"
                 else -> dataOrUrl
             }
             val evalMime = if (isUrl || dataOrUrl.isBlank()) "url" else mime
-            val script = "window.__editRinHotSwapAsset?.(${JSONObject.quote(normalized)},${JSONObject.quote(evalMime)},${JSONObject.quote(evalPayload)})"
+            val expected = JSONObject.quote(token)
+            val script = "if(window.__editRinRunToken===$expected)" +
+                "window.__editRinHotSwapAsset?.(${JSONObject.quote(normalized)},${JSONObject.quote(evalMime)},${JSONObject.quote(evalPayload)})"
             return try {
                 webView?.evaluateJavascript(script, null)
                 true
@@ -472,8 +510,9 @@ internal class PreviewController(
         )
     }
 
-    private fun markVisualReadyAndClearLoading(token: String) {
-        if (disposed || !session.isCurrent(token) || isError) return
+    internal fun markVisualReadyAndClearLoading(token: String) {
+        if (disposed || !session.isCurrent(token) || isError || visualReadyToken == token) return
+        visualReadyToken = token
         loadingFallbackJob?.cancel()
         isLoading = false
         executionCoordinator.notifyVisualReady(token)
@@ -534,6 +573,8 @@ internal class PreviewController(
 
     private fun beginLoading(workId: String?, token: String) {
         isLoading = true
+        visualReadyToken = null
+        screenshotWatchdogJob?.cancel()
         hudMetrics = null
         parameterFlushScheduled = false
         pendingParameterUpdates.clear()
@@ -553,6 +594,8 @@ internal class PreviewController(
     private val recording get() = models.recording
 
     @SuppressLint("ClickableViewAccessibility")
+    private val bridge = PreviewJsBridge(this)
+
     fun bindTouchBehavior(view: WebView, clearEditorFocus: () -> Unit, clearFocusOnTouch: Boolean) {
         view.setOnTouchListener { v, event ->
             if (clearFocusOnTouch && event.actionMasked == MotionEvent.ACTION_DOWN) {
@@ -585,7 +628,7 @@ internal class PreviewController(
             view.settings.allowContentAccess = false
             view.settings.mediaPlaybackRequiresUserGesture = false
             view.setBackgroundColor(android.graphics.Color.BLACK)
-            view.addJavascriptInterface(Bridge(), "Android")
+            view.addJavascriptInterface(bridge, "Android")
             view.webChromeClient = object : WebChromeClient() {
                 override fun getDefaultVideoPoster(): android.graphics.Bitmap? =
                     android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888)
@@ -629,8 +672,12 @@ internal class PreviewController(
                     onMain {
                         if (webView !== view) return@onMain
                         webView = null
+                        runCatching { controlPort?.close() }
                         controlPort = null
                         portToken = null
+                        passThroughThumbJob?.cancel()
+                        screenshotWatchdogJob?.cancel()
+                        visualReadyToken = null
                         transfer.abort()
                         screenshotTransfer.abort()
                         abortFileTransfer()
@@ -655,7 +702,7 @@ internal class PreviewController(
         return PreviewWebViewHost(context, preview)
     }
 
-    private fun updateSensorPlayback() {
+    internal fun updateSensorPlayback() {
         if (!disposed && activityActive && !isPaused && !isError) sensors.start() else sensors.stop()
     }
 
@@ -720,322 +767,8 @@ internal class PreviewController(
         webView = null
     }
 
-    private fun abortFileTransfer() = synchronized(fileTransferLock) {
+    internal fun abortFileTransfer() = synchronized(fileTransferLock) {
         fileTransfer.abort()
         fileTransferMetadata = null
     }
-
-    private inner class Bridge {
-        @JavascriptInterface
-        fun onPreviewReady(token: String) {
-            onMain(token) {
-                executionCoordinator.notifyRuntimeReady(token)
-                webView?.let { setupWebMessagePort(it, token) }
-                if (!isError && isLoading) {
-                    performance.measurements.record(
-                        PerformanceOperation.PREVIEW_READY,
-                        (SystemClock.elapsedRealtime() - runStartedAt) * 1_000_000
-                    )
-                    // Safety fallback: if a sketch has no draw() loop or WebView drops VisualStateCallback,
-                    // guarantee that the loading spinner clears within 350ms of setup completion.
-                    loadingFallbackJob?.cancel()
-                    loadingFallbackJob = activity.lifecycleScope.launch {
-                        delay(350L)
-                        markVisualReadyAndClearLoading(token)
-                    }
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun onPreviewVisualReady(token: String) {
-            onMain(token) {
-                val host = webView ?: return@onMain
-                // Primary: clear on next committed WebView frame
-                runCatching {
-                    host.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
-                        override fun onComplete(requestId: Long) {
-                            markVisualReadyAndClearLoading(token)
-                        }
-                    })
-                }
-                // Fallback: guarantee spinner clears within 120ms even if WebView compositor skips callback
-                loadingFallbackJob?.cancel()
-                loadingFallbackJob = activity.lifecycleScope.launch {
-                    delay(120L)
-                    markVisualReadyAndClearLoading(token)
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun onPassThroughThumbnailReady(token: String, encoded: String) {
-            if (encoded.isBlank()) return
-            onMain(token) {
-                val workId = session.workId ?: return@onMain
-                val input = runInput?.takeIf { it.token == token } ?: return@onMain
-                activity.lifecycleScope.launch {
-                    val fp = withContext(Dispatchers.Default) { thumbnailFingerprint(input) }
-                    val stored = images.storeEncoded(workId, encoded, fp)
-                    if (stored != null && !disposed) {
-                        models.works.notifyPreviewUpdated(workId)
-                    }
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun onWatchValue(token: String, line: Int, textValue: String) {
-            onMain(token) {
-                if (line > 0) watchValues[line] = textValue
-            }
-        }
-
-        @JavascriptInterface
-        fun onWatchBatch(token: String, json: String) {
-            if (session.isCurrent(token)) {
-                applyWatchBatchJson(json, token)
-            }
-        }
-
-        @JavascriptInterface
-        fun setSensorsEnabled(token: String, enabled: Boolean) {
-            onMain(token) {
-                sensors.setEnabled(enabled)
-                updateSensorPlayback()
-            }
-        }
-
-        @JavascriptInterface
-        fun getSketchCode(token: String): String {
-            val raw = session.snapshotFor(token)?.sketchCode.orEmpty()
-            return instrumentInlineWatchComments(raw)
-        }
-
-        @JavascriptInterface fun getP5Version(token: String): String = session.snapshotFor(token)?.p5Version.orEmpty()
-        @JavascriptInterface fun isP5SoundEnabled(token: String): Boolean = session.snapshotFor(token)?.soundEnabled == true
-        @JavascriptInterface fun getWorkLibraries(token: String): String = session.snapshotFor(token)?.libraries ?: "{}"
-        @JavascriptInterface fun getWorkParameters(token: String): String = session.snapshotFor(token)?.parameters ?: "{}"
-        @JavascriptInterface fun getWorkShaders(token: String): String = session.snapshotFor(token)?.shaders ?: "{}"
-        @JavascriptInterface fun getProjectConfig(token: String): String = session.snapshotFor(token)?.projectConfig ?: "{}"
-        @JavascriptInterface fun supportsFileDownloadResult(): Boolean = true
-
-        @JavascriptInterface
-        fun beginFileDownload(owner: String, id: String, filename: String, mime: String): Boolean =
-            synchronized(fileTransferLock) {
-                val metadata = sketchDownloadMetadata(owner, id, filename, mime) ?: return@synchronized false
-                if (disposed || !session.isCurrent(owner) || fileTransferMetadata != null || !fileTransfer.begin(id)) false
-                else { fileTransferMetadata = metadata; true }
-            }
-
-        @JavascriptInterface
-        fun appendFileDownloadChunk(owner: String, id: String, encoded: String): Boolean =
-            synchronized(fileTransferLock) {
-                if (disposed || !session.isCurrent(owner) || fileTransferMetadata?.id != id || fileTransferMetadata?.owner != owner) false
-                else fileTransfer.append(id, encoded).also { if (!it) fileTransferMetadata = null }
-            }
-
-        @JavascriptInterface
-        fun abortFileDownload(owner: String, id: String) {
-            synchronized(fileTransferLock) {
-                if (fileTransferMetadata?.id == id && fileTransferMetadata?.owner == owner) abortFileTransfer()
-            }
-        }
-
-        @JavascriptInterface
-        fun finishFileDownload(owner: String, id: String) {
-            val completed = synchronized(fileTransferLock) {
-                val metadata = fileTransferMetadata
-                if (disposed || !session.isCurrent(owner) || metadata?.id != id || metadata.owner != owner) null
-                else fileTransfer.finish(id)?.let { PendingSketchDownload(metadata, it) }
-                    .also { fileTransferMetadata = null }
-            }
-            if (completed == null) {
-                onMain(owner) {
-                    evaluate("window.__editRinFileDownloadResult?.(${JSONObject.quote(id)},false,${JSONObject.quote(text("ファイルを保存できませんでした"))})")
-                }
-                return
-            }
-            activity.runOnUiThread {
-                if (disposed || !session.isCurrent(owner)) completed.file.delete() else browserFeatures.saveFile(completed)
-            }
-        }
-
-        @JavascriptInterface
-        fun onError(token: String, message: String) {
-            onMain(token) { Log.e("P5JS", message); append(ConsoleLevel.ERROR, message) }
-        }
-
-        @JavascriptInterface
-        fun onRuntimeError(token: String, message: String, line: Int) {
-            onMain(token) {
-                val location = previewSourceLocation(session.sourceFiles, line)
-                Log.e("P5JS", "$message ($line)")
-                append(ConsoleLevel.ERROR, message, location?.line, location?.file)
-            }
-        }
-
-        @JavascriptInterface
-        fun onRuntimeErrorFile(token: String, message: String, file: String, line: Int) {
-            onMain(token) {
-                val location = previewProjectSourceLocation(session.assets, file, line)
-                val relativeFile = location?.file ?: file.takeIf {
-                    validProjectPath(it) && (it == "sketch.js" || it in session.assets.virtualFiles)
-                }
-                append(ConsoleLevel.ERROR, message, line.takeIf { relativeFile != null && it > 0 }, relativeFile)
-            }
-        }
-
-        @JavascriptInterface
-        fun onStatusChanged(token: String, status: String) {
-            onMain(token) {
-                if (status == "実行中") isPaused = false
-                if (status == "一時停止中") isPaused = true
-            }
-        }
-
-        @JavascriptInterface fun onScreenshotReady(token: String, dataUrl: String) = screenshotReady(token, dataUrl, 0, 0)
-        @JavascriptInterface
-        fun onScreenshotExportReady(token: String, dataUrl: String, width: Int, height: Int) =
-            screenshotReady(token, dataUrl, width, height)
-
-        private fun currentScreenshot(owner: String, token: String) =
-            !disposed && session.isCurrent(owner) && token.startsWith("$owner:png-")
-
-        @JavascriptInterface
-        fun beginScreenshotTransfer(owner: String, token: String): Boolean =
-            currentScreenshot(owner, token) && screenshotTransfer.begin(token)
-
-        @JavascriptInterface
-        fun appendScreenshotChunk(owner: String, token: String, encoded: String): Boolean =
-            currentScreenshot(owner, token) && screenshotTransfer.append(token, encoded)
-
-        @JavascriptInterface
-        fun abortScreenshotTransfer(owner: String, token: String) {
-            if (currentScreenshot(owner, token)) screenshotTransfer.abort(token)
-        }
-
-        @JavascriptInterface
-        fun finishScreenshotTransfer(owner: String, token: String, width: Int, height: Int) {
-            if (!currentScreenshot(owner, token)) return
-            val file = screenshotTransfer.finish(token)
-            activity.runOnUiThread {
-                if (!currentScreenshot(owner, token)) file?.delete() else {
-                    val forCard = captureForShareCard
-                    captureForShareCard = false
-                    screenshotBusy = false
-                    recording.saveScreenshotFile(file, forCard, width, height)
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun onScreenshotError(token: String, message: String) {
-            onMain(token) {
-                screenshotBusy = false
-                captureForShareCard = false
-                Toast.makeText(activity, text(message), Toast.LENGTH_LONG).show()
-            }
-        }
-
-        private fun screenshotReady(token: String, dataUrl: String, width: Int, height: Int) {
-            onMain(token) {
-                val forCard = captureForShareCard
-                captureForShareCard = false
-                screenshotBusy = false
-                recording.saveScreenshot(dataUrl, forCard, width, height)
-            }
-        }
-
-        @JavascriptInterface
-        fun onRecordingStatusChanged(token: String, value: Boolean) {
-            onMain(token) { recording.isPreviewRecording = value }
-        }
-
-        @JavascriptInterface
-        fun beginRecordingTransfer(owner: String, token: String): Boolean =
-            !disposed && session.isCurrent(owner) && transfer.begin(token)
-
-        @JavascriptInterface
-        fun appendRecordingChunk(owner: String, token: String, encoded: String): Boolean =
-            !disposed && session.isCurrent(owner) && transfer.append(token, encoded)
-
-        @JavascriptInterface
-        fun abortRecordingTransfer(owner: String, token: String) {
-            if (!disposed && session.isCurrent(owner)) transfer.abort(token)
-            onMain(owner) { recording.abortTransfer() }
-        }
-
-        @JavascriptInterface
-        fun onRecordingSaving(token: String) {
-            onMain(token) {
-                if (!recording.isRecordingSaving) {
-                    recording.recordingElapsedMillis = (SystemClock.elapsedRealtime() - recording.recordingStartedAt)
-                        .coerceIn(0L, recording.recordingLimitMillis)
-                }
-                recording.isRecordingSaving = true
-            }
-        }
-
-        @JavascriptInterface
-        fun finishRecordingTransfer(owner: String, token: String, mimeType: String) {
-            if (disposed || !session.isCurrent(owner)) return
-            val file = transfer.finish(token)
-            activity.runOnUiThread {
-                if (disposed || !session.isCurrent(owner)) file?.delete() else recording.saveTransferredRecording(file, mimeType)
-            }
-        }
-
-        @JavascriptInterface
-        fun onCaptureError(token: String, message: String) {
-            onMain(token) {
-                Toast.makeText(activity, text(message), Toast.LENGTH_LONG).show()
-            }
-        }
-
-        @JavascriptInterface
-        fun onHudMetrics(token: String, json: String) {
-            onMain(token) {
-                if (showHud) {
-                    parsePreviewHudMetrics(json)?.let { hudMetrics = it }
-                }
-            }
-        }
-
-        @JavascriptInterface
-        fun onConsoleEvalResult(token: String, json: String) {
-            onMain(token) {
-                runCatching {
-                    val obj = JSONObject(json)
-                    if (obj.optBoolean("ok", false)) {
-                        models.console.appendImmediate(ConsoleLevel.LOG, "← ${obj.optString("value", "undefined")}")
-                    } else {
-                        models.console.appendImmediate(ConsoleLevel.ERROR, "← ${obj.optString("error", "Error")}")
-                    }
-                }
-            }
-        }
-    }
 }
-
-internal data class PreviewHudMetrics(
-    val fps: Float = 0f,
-    val frameCount: Int = 0,
-    val width: Int = 0,
-    val height: Int = 0,
-    val paused: Boolean = false
-)
-
-internal fun parsePreviewHudMetrics(json: String): PreviewHudMetrics? = runCatching {
-    val obj = JSONObject(json)
-    val fps = obj.optDouble("fps", 0.0).toFloat().takeIf { it.isFinite() && it >= 0f } ?: 0f
-    val frameCount = obj.optInt("frameCount", 0).coerceAtLeast(0)
-    val width = obj.optInt("width", 0).coerceAtLeast(0)
-    val height = obj.optInt("height", 0).coerceAtLeast(0)
-    val paused = obj.optBoolean("paused", false)
-    PreviewHudMetrics(fps = fps, frameCount = frameCount, width = width, height = height, paused = paused)
-}.getOrNull()
-
-private val SENSOR_KEYWORDS_REGEX = Regex(
-    """\b(rotation[XYZ]|acceleration[XYZ]|pRotation[XYZ]|pAcceleration[XYZ]|device(?:Moved|Turned|Shaken|Orientation)|deviceorientation|devicemotion)\b"""
-)

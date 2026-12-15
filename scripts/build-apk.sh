@@ -28,6 +28,11 @@ for arg in "$@"; do
     --clean) DO_CLEAN=true ;;
     --test) DO_TEST=true ;;
     --lint) DO_LINT=true ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      echo "Usage: $0 [debug|release] [--clean] [--test] [--lint]" >&2
+      exit 1
+      ;;
   esac
 done
 
@@ -67,7 +72,7 @@ set -e
 END_TIME=$(date +%s)
 ELAPSED=$((END_TIME - START_TIME))
 MINUTES=$((ELAPSED / 60))
-SECONDS=$((ELAPSED % 60))
+REM_SECONDS=$((ELAPSED % 60))
 
 if [ ${EXIT_CODE} -eq 0 ] && [ -f "${OUTPUT_APK}" ]; then
   APK_SIZE=$(ls -lh "${OUTPUT_APK}" | awk '{print $5}')
@@ -76,7 +81,7 @@ if [ ${EXIT_CODE} -eq 0 ] && [ -f "${OUTPUT_APK}" ]; then
   cat << EOF
 === BUILD SUCCESSFUL ===
 Type:     ${BUILD_TYPE}
-Duration: ${MINUTES}m ${SECONDS}s
+Duration: ${MINUTES}m ${REM_SECONDS}s
 APK:      ${OUTPUT_APK}
 Size:     ${APK_SIZE}
 SHA256:   ${APK_SHA}
@@ -85,10 +90,14 @@ Log:      ${LOG_FILE}
 EOF
   exit 0
 else
+  if [ ${EXIT_CODE} -eq 0 ]; then
+    echo "Expected APK not found: ${OUTPUT_APK} (check release signing configuration)" >&2
+    EXIT_CODE=1
+  fi
   cat << EOF
 === BUILD FAILED (exit code: ${EXIT_CODE}) ===
 Type:     ${BUILD_TYPE}
-Duration: ${MINUTES}m ${SECONDS}s
+Duration: ${MINUTES}m ${REM_SECONDS}s
 Log:      ${LOG_FILE}
 
 --- Error Snippet (last 30 lines) ---

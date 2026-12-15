@@ -1848,3 +1848,179 @@ test('__editRinHotSwapAsset updates p5.Image, loadJSON, loadStrings and p5.Sound
     assert.deepEqual(loadedStrings, ['updated1', 'updated2', 'updated3']);
   }
 });
+
+test('INIT_PORT ignores cross-origin or non-null-source messages and cannot be rebound', () => {
+  const r = runner('function setup() {}');
+  let hotSwapped = 0;
+  r.context.__editRinHotSwapCode = () => {
+    hotSwapped++;
+    return true;
+  };
+
+  const evilPort1 = { postMessage() {} };
+  r.context.dispatchEvent({
+    type: 'message',
+    data: 'INIT_PORT',
+    source: {},
+    origin: '',
+    ports: [evilPort1]
+  });
+  assert.equal(evilPort1.onmessage, undefined);
+
+  const evilPort2 = { postMessage() {} };
+  r.context.dispatchEvent({
+    type: 'message',
+    data: 'INIT_PORT',
+    source: null,
+    origin: 'https://evil.example',
+    ports: [evilPort2]
+  });
+  assert.equal(evilPort2.onmessage, undefined);
+
+  const validPort = { postMessage() {} };
+  r.context.dispatchEvent({
+    type: 'message',
+    data: 'INIT_PORT',
+    source: null,
+    origin: '',
+    ports: [validPort]
+  });
+  assert.equal(typeof validPort.onmessage, 'function');
+
+  const hijackPort = { postMessage() {} };
+  r.context.dispatchEvent({
+    type: 'message',
+    data: 'INIT_PORT',
+    source: null,
+    origin: '',
+    ports: [hijackPort]
+  });
+  assert.equal(hijackPort.onmessage, undefined);
+
+  validPort.onmessage({ data: 'H:function draw() {}' });
+  assert.equal(hotSwapped, 1);
+});
+
+test('__editRinTriggerRedraw skips looping sketches and redraws paused global sketches once', () => {
+  const r = runner('function setup() {}');
+  let redraws = 0;
+  let looping = true;
+  r.context.isLooping = () => looping;
+  r.context.redraw = () => {
+    redraws++;
+  };
+
+  r.context.__editRinTriggerRedraw();
+  assert.equal(redraws, 0);
+
+  looping = false;
+  r.context.__editRinTriggerRedraw();
+  assert.equal(redraws, 1);
+});
+
+test('__editRinCapturePassThroughThumbnail rejects mismatched tokens and blank canvases', () => {
+  const readyCalls = [];
+  const r = runner('function draw() {}');
+  r.setup();
+  r.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 180 });
+  r.context.document.querySelectorAll = sel => (sel.includes('canvas') ? [r.canvas] : []);
+  r.context.Android.onPassThroughThumbnailReady = (token, base64) => {
+    readyCalls.push({ token, base64 });
+  };
+  const blankCtx = {
+    drawImage() {},
+    getImageData() { return { data: new Uint8ClampedArray([0, 0, 0, 0]) }; }
+  };
+  const opaqueCtx = {
+    drawImage() {},
+    getImageData() { return { data: new Uint8ClampedArray([255, 0, 0, 255]) }; }
+  };
+  let nextCtx = blankCtx;
+  const origCreate = r.context.document.createElement;
+  r.context.document.createElement = tag => {
+    if (tag === 'canvas') {
+      return { width: 100, height: 100, getContext: () => nextCtx, toDataURL: () => 'data:image/png;base64,AA==' };
+    }
+    return origCreate(tag);
+  };
+
+  r.context.__editRinCapturePassThroughThumbnail('wrong-token');
+  assert.equal(readyCalls.length, 0);
+
+  r.context.__editRinCapturePassThroughThumbnail('run-one');
+  assert.equal(readyCalls.length, 0);
+
+  nextCtx = opaqueCtx;
+  r.context.__editRinCapturePassThroughThumbnail('run-one');
+  assert.deepEqual(readyCalls, [{ token: 'run-one', base64: 'AA==' }]);
+});
+
+test('__editKiroCaptureScreenshot emits onScreenshotError when captureBusy is active', async () => {
+  const r = runner('function setup() {}');
+  const screenshotErrors = [];
+  r.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 180 });
+  r.canvas.toBlob = () => {};
+  r.context.document.querySelectorAll = sel => (sel.includes('canvas') ? [r.canvas] : []);
+  r.context.Android.onScreenshotError = (token, message) => screenshotErrors.push(message);
+  const firstCapture = r.context.__editKiroCaptureScreenshot(1);
+  await r.context.__editKiroCaptureScreenshot(1);
+  assert.equal(screenshotErrors.some(msg => /書き出し処理中/.test(msg)), true);
+  void firstCapture;
+});
+
+test('__editKiroStopRecording fails cleanly without onRecordingSaving when recorder is already inactive', () => {
+  const events = [];
+  const r = runner('function setup() {}');
+  r.canvas.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 180 });
+  r.context.document.querySelectorAll = sel => (sel.includes('canvas') ? [r.canvas] : []);
+  r.context.Android.onRecordingSaving = () => events.push('saving');
+  r.context.Android.onCaptureError = (token, msg) => events.push(`error:${msg}`);
+  r.context.Android.beginRecordingTransfer = () => true;
+  r.context.MediaRecorder = class {
+    constructor() { this.state = 'inactive'; this.mimeType = 'video/webm'; }
+    static isTypeSupported() { return true; }
+    start() {}
+    stop() {}
+  };
+  r.context.__editKiroStartRecording('webm');
+  r.context.__editKiroStopRecording();
+  assert.equal(events.includes('saving'), false);
+  assert.equal(events.some(e => e.startsWith('error:')), true);
+});
+
+test('INIT_PORT rejects mismatched run token and accepts matching token', () => {
+  let hotSwapped = 0;
+  const r = runner('function setup() {}');
+  r.context.__editRinHotSwapCode = () => { hotSwapped++; return true; };
+  const wrongPort = { postMessage() {} };
+  r.context.dispatchEvent({
+    type: 'message',
+    data: 'INIT_PORT:other-token',
+    source: null,
+    origin: '',
+    ports: [wrongPort]
+  });
+  assert.equal(wrongPort.onmessage, undefined);
+
+  const okPort = { postMessage() {} };
+  r.context.dispatchEvent({
+    type: 'message',
+    data: 'INIT_PORT:run-one',
+    source: null,
+    origin: '',
+    ports: [okPort]
+  });
+  assert.equal(typeof okPort.onmessage, 'function');
+  okPort.onmessage({ data: 'H:function draw() {}' });
+  assert.equal(hotSwapped, 1);
+});
+
+test('__editRinHotSwapAsset does not falsely match ground.png against background.png', () => {
+  const r = runner('function setup() {}');
+  const bgImg = { src: 'https://appassets.androidplatform.net/project/run-one/assets/background.png' };
+  const exactImg = { src: 'https://appassets.androidplatform.net/project/run-one/assets/ground.png' };
+  r.context.document.querySelectorAll = sel => (sel === 'img' ? [bgImg, exactImg] : []);
+  r.context.__editRinHotSwapAsset('ground.png', 'url', 'https://example.com/new-ground.png');
+  assert.equal(bgImg.src, 'https://appassets.androidplatform.net/project/run-one/assets/background.png');
+  assert.equal(exactImg.src, 'https://example.com/new-ground.png');
+});

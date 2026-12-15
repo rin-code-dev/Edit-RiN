@@ -1,53 +1,141 @@
 // Package notices from the exact runtime artifacts selected by Gradle.
+import java.time.Year
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import groovy.xml.XmlSlurper
+import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.maven.MavenModule
+import org.gradle.maven.MavenPomArtifact
 
 def generateReleaseNotices = tasks.register('generateReleaseNotices') {
-    def destination = file("$buildDir/generated/license-assets/licenses")
+    def destination = layout.buildDirectory.dir("generated/license-assets/licenses").get().asFile
     outputs.dir(destination)
     outputs.upToDateWhen { false }
     doLast {
         destination.mkdirs()
         def root = rootProject.projectDir.parentFile
-        def notices = new StringBuilder("Edit:RiN ${android.defaultConfig.versionName}\nCopyright (c) 2026 rin-code-dev\n\n")
+        def year = Year.now().value
+        def notices = new StringBuilder("Edit:RiN ${android.defaultConfig.versionName}\nCopyright (c) ${year} rin-code-dev\n\n")
         notices.append(new File(root, 'LICENSE').getText('UTF-8')).append('\n\n')
         notices.append(new File(root, 'THIRD_PARTY_LICENSES.md').getText('UTF-8')).append('\n\n')
         fileTree(new File(root, 'third_party/licenses')).matching { include '**/*.txt' }.files.sort().each {
             notices.append('\n--- ').append(it.name).append(' ---\n').append(it.getText('UTF-8'))
         }
-        def inventory = new StringBuilder('Resolved release runtime dependencies\n\n')
-        configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each { artifact ->
-            def id = artifact.moduleVersion.id
-            inventory.append(id.toString()).append('\n')
-            notices.append('\n\n--- ').append(id.toString()).append(' ---\n')
-            def cached = new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1/${id.group}/${id.name}/${id.version}")
-            fileTree(cached).matching { include '**/*.pom' }.files.take(1).each { pomFile ->
-                def pom = new XmlSlurper().parse(pomFile)
-                pom.licenses.license.each { license ->
-                    notices.append(license.name.text()).append(' ').append(license.url.text()).append('\n')
-                }
-                if (pom.url.text()) notices.append(pom.url.text()).append('\n')
+
+        def seenArtifacts = new LinkedHashMap<String, Object>()
+        configurations.releaseRuntimeClasspath.resolvedConfiguration.resolvedArtifacts.each { artifact ->
+            def key = artifact.moduleVersion.id.toString()
+            if (!seenArtifacts.containsKey(key)) {
+                seenArtifacts.put(key, artifact)
             }
+        }
+
+        def componentIds = seenArtifacts.values().collect { it.id.componentIdentifier }
+        def pomByModule = [:]
+        if (!componentIds.isEmpty()) {
+            def pomResults = dependencies.createArtifactResolutionQuery()
+                .forComponents(componentIds)
+                .withArtifacts(MavenModule, MavenPomArtifact)
+                .execute()
+            pomResults.resolvedComponents.each { component ->
+                component.getArtifacts(MavenPomArtifact).each { result ->
+                    if (result instanceof ResolvedArtifactResult) {
+                        pomByModule[component.id.displayName] = result.file
+                    }
+                }
+            }
+        }
+
+        def licenseEntryPattern = ~/(?i)(^|.*\/)(LICENSE([.-][A-Za-z0-9_.-]+)?|NOTICE([.-][A-Za-z0-9_.-]+)?|COPYING([.-][A-Za-z0-9_.-]+)?|AL2\.0|LGPL2\.1)(\.(txt|md))?$/
+        def verifiedApacheFallback = ['com.google.guava:listenablefuture:1.0', 'com.google.zxing:core:3.5.3'] as Set
+        def inventory = new StringBuilder('Resolved release runtime dependencies\n\n')
+        seenArtifacts.keySet().sort().each { key ->
+            def artifact = seenArtifacts[key]
+            def id = artifact.moduleVersion.id
+            inventory.append(key).append('\n')
+            notices.append('\n\n--- ').append(key).append(' ---\n')
+
+            def hasAttribution = false
+            def findPomFile = { String g, String a, String v ->
+                def cached = new File(gradle.gradleUserHomeDir, "caches/modules-2/files-2.1/${g}/${a}/${v}")
+                if (!cached.exists()) return null
+                fileTree(cached).matching { include '**/*.pom' }.files.find { true }
+            }
+            def readPomLicenses
+            readPomLicenses = { File currentPom, int depth ->
+                if (currentPom == null || !currentPom.exists() || depth > 4) return false
+                def pom = new XmlSlurper().parse(currentPom)
+                def found = false
+                pom.licenses.license.each { license ->
+                    def lname = license.name.text()?.trim()
+                    def lurl = license.url.text()?.trim()
+                    if (lname || lurl) {
+                        notices.append(lname ?: '').append(lname && lurl ? ' ' : '').append(lurl ?: '').append('\n')
+                        found = true
+                    }
+                }
+                if (pom.url.text()?.trim()) {
+                    notices.append(pom.url.text().trim()).append('\n')
+                }
+                if (!found && pom.parent.groupId.text()?.trim() && pom.parent.artifactId.text()?.trim() && pom.parent.version.text()?.trim()) {
+                    def parentPom = findPomFile(
+                        pom.parent.groupId.text().trim(),
+                        pom.parent.artifactId.text().trim(),
+                        pom.parent.version.text().trim()
+                    )
+                    found = readPomLicenses(parentPom, depth + 1)
+                }
+                return found
+            }
+            def pomFile = pomByModule[artifact.id.componentIdentifier.displayName]
+            if (pomFile == null || !pomFile.exists()) {
+                pomFile = findPomFile(id.group, id.name, id.version)
+            }
+            if (readPomLicenses(pomFile, 0)) {
+                hasAttribution = true
+            }
+
             if (artifact.file.name.endsWith('.aar') || artifact.file.name.endsWith('.jar')) {
                 new ZipFile(artifact.file).withCloseable { zip ->
                     zip.entries().each { entry ->
-                        if (!entry.directory && entry.name.toUpperCase().matches('.*(LICENSE|NOTICE|COPYING).*')) {
-                            notices.append('\n').append(entry.name).append('\n')
-                            notices.append(zip.getInputStream(entry).getText('UTF-8')).append('\n')
+                        if (!entry.directory && !entry.name.endsWith('.class')) {
+                            if (licenseEntryPattern.matcher(entry.name).matches()) {
+                                notices.append('\n').append(entry.name).append('\n')
+                                notices.append(zip.getInputStream(entry).getText('UTF-8')).append('\n')
+                                hasAttribution = true
+                            } else if (!hasAttribution && entry.name.endsWith('/pom.xml')) {
+                                def innerPom = new XmlSlurper().parseText(zip.getInputStream(entry).getText('UTF-8'))
+                                innerPom.licenses.license.each { license ->
+                                    def lname = license.name.text()?.trim()
+                                    def lurl = license.url.text()?.trim()
+                                    if (lname || lurl) {
+                                        notices.append(lname ?: '').append(lname && lurl ? ' ' : '').append(lurl ?: '').append('\n')
+                                        hasAttribution = true
+                                    }
+                                }
+                            }
                         }
                         if (entry.name == 'classes.jar') {
                             new ZipInputStream(zip.getInputStream(entry)).withCloseable { nested ->
                                 def child
                                 while ((child = nested.nextEntry) != null) {
-                                    if (!child.directory && child.name.toUpperCase().matches('.*(LICENSE|NOTICE|COPYING).*')) {
+                                    if (!child.directory && !child.name.endsWith('.class') && licenseEntryPattern.matcher(child.name).matches()) {
                                         notices.append('\n').append(child.name).append('\n')
                                         notices.append(new String(nested.readAllBytes(), 'UTF-8')).append('\n')
+                                        hasAttribution = true
                                     }
                                 }
                             }
                         }
                     }
+                }
+            }
+
+            if (!hasAttribution) {
+                if (key in verifiedApacheFallback) {
+                    notices.append('Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0.txt; full text included in Apache-2.0.txt)\n')
+                } else {
+                    throw new org.gradle.api.GradleException("Missing license attribution for ${key}; inspect upstream POM/archive and update release-notices.gradle or THIRD_PARTY_LICENSES.md")
                 }
             }
         }

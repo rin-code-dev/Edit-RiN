@@ -460,7 +460,7 @@ internal fun EditorDocumentOverlayCapsule(
 }
 
 @Composable
-private fun FileSwitcherDropdown(
+internal fun FileSwitcherDropdown(
     expanded: Boolean,
     onDismiss: () -> Unit,
     files: List<String>,

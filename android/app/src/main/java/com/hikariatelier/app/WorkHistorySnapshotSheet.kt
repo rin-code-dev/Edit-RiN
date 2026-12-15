@@ -1,6 +1,7 @@
 package com.hikariatelier.app
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,12 +15,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class HistoryItemType {
     REVISION,
@@ -114,6 +118,7 @@ internal fun UnifiedHistorySheet(
     revisions: List<WorkRevision>,
     snapshots: List<WorkSnapshot>,
     currentCode: String,
+    currentContent: SnapshotContent = SnapshotContent(currentCode, emptyMap(), emptyMap()),
     initialFilter: HistoryFilter = HistoryFilter.ALL,
     loading: Boolean = false,
     busy: Boolean = false,
@@ -133,7 +138,24 @@ internal fun UnifiedHistorySheet(
 
     var currentFilter by rememberSaveable { mutableStateOf(initialFilter) }
     var selectedItemForDiff by remember { mutableStateOf<HistoryDisplayItem?>(null) }
-    var showCreateDialog by remember { mutableStateOf(false) }
+    var snapshotToDelete by remember { mutableStateOf<WorkSnapshot?>(null) }
+    var detailsOpen by rememberSaveable { mutableStateOf(false) }
+    var detailsTargetId by rememberSaveable { mutableStateOf<String?>(null) }
+    var detailsTitle by rememberSaveable { mutableStateOf("") }
+    var detailsNote by rememberSaveable { mutableStateOf("") }
+    var detailsPending by rememberSaveable { mutableStateOf(false) }
+    var beforeCreateIds by rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
+    LaunchedEffect(snapshots, busy, detailsPending) {
+        if (detailsPending && !busy) {
+            val expected = runCatching { normalizedSnapshotDetails(detailsTitle, detailsNote) }.getOrNull()
+            val saved = if (detailsTargetId == null) snapshots.firstOrNull { it.id !in beforeCreateIds }
+                else snapshots.firstOrNull { it.id == detailsTargetId }
+            if (expected != null && saved != null && saved.title == expected.first && saved.note == expected.second) {
+                detailsOpen = false
+                detailsPending = false
+            }
+        }
+    }
 
     val allItems = remember(workId, revisions, snapshots) {
         buildHistoryDisplayItems(workId, revisions, snapshots) { uiText(it) }
@@ -193,7 +215,14 @@ internal fun UnifiedHistorySheet(
                 Spacer(Modifier.width(8.dp))
 
                 FilledTonalButton(
-                    onClick = { showCreateDialog = true },
+                    onClick = {
+                        detailsTargetId = null
+                        detailsTitle = ""
+                        detailsNote = ""
+                        detailsPending = false
+                        detailsOpen = true
+                    },
+                    enabled = !loading && !busy && error == null,
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     shape = RoundedCornerShape(12.dp)
                 ) {
@@ -201,6 +230,15 @@ internal fun UnifiedHistorySheet(
                     Spacer(Modifier.width(4.dp))
                     Text(uiText("スナップショット作成"), style = MaterialTheme.typography.labelMedium)
                 }
+            }
+
+            if (loading || busy) {
+                LinearProgressIndicator(Modifier.fillMaxWidth())
+                Text(
+                    uiText(if (loading) "スナップショットを読み込み中…" else "スナップショットを処理中…"),
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
 
             if (error != null) {
@@ -221,14 +259,14 @@ internal fun UnifiedHistorySheet(
                             modifier = Modifier.weight(1f),
                             style = MaterialTheme.typography.bodySmall
                         )
-                        TextButton(onClick = onRetryLoad) {
+                        TextButton(onClick = onRetryLoad, enabled = !busy && !loading) {
                             Text(uiText("再試行"))
                         }
                     }
                 }
             }
 
-            if (filteredItems.isEmpty()) {
+            if (filteredItems.isEmpty() && !loading) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -241,7 +279,7 @@ internal fun UnifiedHistorySheet(
                         color = colors.onSurfaceVariant
                     )
                 }
-            } else {
+            } else if (filteredItems.isNotEmpty()) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -250,11 +288,27 @@ internal fun UnifiedHistorySheet(
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
                     items(filteredItems, key = { it.id }) { item ->
+                        val snap = item.originalSnapshot
+                        val isCurrent = snap?.matches(currentContent) == true
                         HistoryCard(
                             item = item,
+                            isCurrent = isCurrent,
+                            actionsEnabled = !busy && !loading && error == null,
                             colors = colors,
                             codeFontFamily = codeFontFamily,
                             uiText = { uiText(it) },
+                            onEditSnapshot = snap?.let { target ->
+                                {
+                                    detailsTargetId = target.id
+                                    detailsTitle = target.title.orEmpty()
+                                    detailsNote = target.note.orEmpty()
+                                    detailsPending = false
+                                    detailsOpen = true
+                                }
+                            },
+                            onDeleteSnapshot = snap?.let { target ->
+                                { snapshotToDelete = target }
+                            },
                             onClick = { selectedItemForDiff = item }
                         )
                     }
@@ -269,66 +323,128 @@ internal fun UnifiedHistorySheet(
         HistoryDiffDialog(
             item = item,
             currentCode = currentCode,
+            currentContent = currentContent,
             itemCode = itemCode,
+            busy = busy,
+            loading = loading,
+            error = error,
             colors = colors,
             codeFontFamily = codeFontFamily,
             uiText = { uiText(it) },
             onDismiss = { selectedItemForDiff = null },
             onConfirmRestore = {
                 selectedItemForDiff = null
-                onDismiss()
                 when (item.type) {
-                    HistoryItemType.REVISION -> item.originalRevision?.let(onRestoreRevision)
-                    HistoryItemType.SNAPSHOT, HistoryItemType.LEGACY_SNAPSHOT -> item.originalSnapshot?.let(onRestoreSnapshot)
+                    HistoryItemType.REVISION -> {
+                        onDismiss()
+                        item.originalRevision?.let(onRestoreRevision)
+                    }
+                    HistoryItemType.SNAPSHOT, HistoryItemType.LEGACY_SNAPSHOT -> {
+                        item.originalSnapshot?.let(onRestoreSnapshot)
+                    }
                 }
             }
         )
     }
 
-    // Create Snapshot Dialog
-    if (showCreateDialog) {
-        var newName by remember { mutableStateOf("") }
-        var newNotes by remember { mutableStateOf("") }
+    // Create / Edit Snapshot Details Dialog
+    if (detailsOpen) {
+        val target = snapshots.firstOrNull { it.id == detailsTargetId }
+        val normalized = runCatching { normalizedSnapshotDetails(detailsTitle, detailsNote) }.getOrNull()
+        val enabled = !busy && !loading && error == null && normalized != null &&
+            (detailsTargetId == null || target != null)
 
-        UnitAlertDialog(
-            onDismissRequest = { showCreateDialog = false },
-            title = { Text(uiText("スナップショット作成")) },
+        EditSettingsDialog(
+            onDismissRequest = { if (!busy) { detailsOpen = false; detailsPending = false } },
+            title = { Text(uiText(if (detailsTargetId == null) "スナップショットを記録" else "名前・メモを編集")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        uiText("現在のコード・追加ファイル・ブロック配置を保護します。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant
-                    )
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (detailsTargetId == null) {
+                        Text(
+                            uiText("現在のコード・追加ファイル・ブロック配置を保護します。"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
                     OutlinedTextField(
-                        value = newName,
-                        onValueChange = { newName = it },
-                        label = { Text(uiText("名前（省略可）")) },
+                        value = detailsTitle,
+                        onValueChange = { detailsTitle = it },
+                        enabled = !busy,
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text(uiText("名前（任意）")) },
+                        supportingText = { Text("${detailsTitle.length}/$MAX_SNAPSHOT_TITLE") },
+                        isError = detailsTitle.trim().length > MAX_SNAPSHOT_TITLE
                     )
                     OutlinedTextField(
-                        value = newNotes,
-                        onValueChange = { newNotes = it },
-                        label = { Text(uiText("メモ（省略可）")) },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
+                        value = detailsNote,
+                        onValueChange = { detailsNote = it },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 3,
+                        maxLines = 5,
+                        label = { Text(uiText("メモ（任意）")) },
+                        supportingText = { Text("${detailsNote.length}/$MAX_SNAPSHOT_NOTE") },
+                        isError = detailsNote.trim().length > MAX_SNAPSHOT_NOTE
                     )
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
                 TextButton(
+                    enabled = enabled,
                     onClick = {
-                        showCreateDialog = false
-                        onCreateSnapshot(newName.takeIf { it.isNotBlank() }, newNotes.takeIf { it.isNotBlank() })
+                        val details = normalized ?: return@TextButton
+                        detailsPending = true
+                        if (detailsTargetId == null) {
+                            beforeCreateIds = snapshots.map { it.id }.toSet()
+                            onCreateSnapshot(details.first, details.second)
+                        } else target?.let {
+                            if (it.title == details.first && it.note == details.second) {
+                                detailsOpen = false
+                                detailsPending = false
+                            } else {
+                                onUpdateSnapshot(it, details.first, details.second)
+                            }
+                        }
                     },
                     shape = UNIT_CONTROL_SHAPE
                 ) {
-                    Text(uiText("作成"))
+                    Text(uiText("保存"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showCreateDialog = false }, shape = UNIT_CONTROL_SHAPE) {
+                TextButton(
+                    enabled = !busy,
+                    onClick = { detailsOpen = false; detailsPending = false },
+                    shape = UNIT_CONTROL_SHAPE
+                ) {
+                    Text(uiText("キャンセル"))
+                }
+            }
+        )
+    }
+
+    snapshotToDelete?.let { target ->
+        UnitAlertDialog(
+            onDismissRequest = { snapshotToDelete = null },
+            title = { Text(uiText("スナップショットを削除")) },
+            text = { Text(uiText("このスナップショットを削除しますか？この操作は取り消せません。")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val toDelete = target
+                        snapshotToDelete = null
+                        onDeleteSnapshot(toDelete)
+                    },
+                    shape = UNIT_CONTROL_SHAPE,
+                    enabled = !busy && !loading && error == null
+                ) {
+                    Text(uiText("削除"), color = colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { snapshotToDelete = null }, shape = UNIT_CONTROL_SHAPE) {
                     Text(uiText("キャンセル"))
                 }
             }
@@ -339,9 +455,13 @@ internal fun UnifiedHistorySheet(
 @Composable
 private fun HistoryCard(
     item: HistoryDisplayItem,
+    isCurrent: Boolean,
+    actionsEnabled: Boolean,
     colors: ColorScheme,
     codeFontFamily: FontFamily,
     uiText: (String) -> String,
+    onEditSnapshot: (() -> Unit)? = null,
+    onDeleteSnapshot: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val dateText = remember(item.timestamp) {
@@ -354,7 +474,7 @@ private fun HistoryCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(12.dp),
         color = colors.surfaceContainerHigh,
-        border = BorderStroke(1.dp, colors.outlineVariant)
+        border = BorderStroke(1.dp, if (isCurrent) colors.primary.copy(alpha = 0.5f) else colors.outlineVariant)
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
@@ -384,11 +504,37 @@ private fun HistoryCard(
                     overflow = TextOverflow.Ellipsis
                 )
 
+                if (isCurrent) {
+                    Text(
+                        text = uiText("（現在）"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
+                }
+
                 Text(
                     text = dateText,
                     style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant
                 )
+
+                if (onDeleteSnapshot != null) {
+                    IconButton(
+                        onClick = onDeleteSnapshot,
+                        enabled = actionsEnabled,
+                        shape = UNIT_COMPACT_CONTROL_SHAPE,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_delete),
+                            contentDescription = uiText("削除"),
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
             }
 
             Text(
@@ -423,6 +569,18 @@ private fun HistoryCard(
                     color = colors.onSurface.copy(alpha = 0.8f)
                 )
             }
+
+            if (onEditSnapshot != null) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
+                    TextButton(
+                        enabled = actionsEnabled,
+                        onClick = onEditSnapshot,
+                        contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp)
+                    ) {
+                        Text(uiText("名前・メモを編集"), fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -431,14 +589,28 @@ private fun HistoryCard(
 private fun HistoryDiffDialog(
     item: HistoryDisplayItem,
     currentCode: String,
+    currentContent: SnapshotContent,
     itemCode: String,
+    busy: Boolean,
+    loading: Boolean,
+    error: String?,
     colors: ColorScheme,
     codeFontFamily: FontFamily,
     uiText: (String) -> String,
     onDismiss: () -> Unit,
     onConfirmRestore: () -> Unit
 ) {
-    val isSame = currentCode == itemCode
+    val snap = item.originalSnapshot
+    val isSame = if (snap != null) snap.matches(currentContent) else currentCode == itemCode
+    val blockStateLabel = uiText("ブロック編集の状態")
+    val difference by produceState<String?>(null, snap, currentContent, itemCode, currentCode, blockStateLabel) {
+        value = null
+        value = withContext(Dispatchers.Default) {
+            if (snap != null) snapshotDifference(currentContent, snap, blockStateLabel)
+            else revisionDifference(currentCode, itemCode)
+        }
+    }
+    val canRestore = if (snap != null) !isSame && !busy && !loading && error == null else !busy
 
     UnitAlertDialog(
         onDismissRequest = onDismiss,
@@ -483,31 +655,59 @@ private fun HistoryDiffDialog(
                 }
 
                 Text(
-                    text = uiText("復元するコード（プレビュー）:"),
-                    style = MaterialTheme.typography.labelMedium
+                    text = uiText("− 現在のコード（削除） / + スナップショット（追加）"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant
                 )
 
-                Surface(
-                    color = colors.surfaceContainerHighest,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 240.dp)
-                ) {
-                    Text(
-                        text = itemCode,
-                        fontFamily = codeFontFamily,
-                        fontSize = 11.sp,
-                        modifier = Modifier
-                            .padding(8.dp)
+                val diff = difference
+                if (diff == null) {
+                    Text(uiText("スナップショットを読み込み中…"), style = MaterialTheme.typography.bodySmall)
+                } else {
+                    val lines = remember(diff) { diff.lines() }
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
                             .verticalScroll(rememberScrollState())
-                    )
+                            .horizontalScroll(rememberScrollState())
+                            .width(IntrinsicSize.Max)
+                    ) {
+                        lines.forEach { line ->
+                            val kind = diffLineKind(line)
+                            val background = when (kind) {
+                                DiffLineKind.ADDED -> Color(0xFF388E3C).copy(alpha = 0.16f)
+                                DiffLineKind.REMOVED -> colors.errorContainer.copy(alpha = 0.35f)
+                                DiffLineKind.HEADER -> colors.surfaceVariant
+                                DiffLineKind.CONTEXT -> Color.Transparent
+                            }
+                            val foreground = when (kind) {
+                                DiffLineKind.ADDED -> if (colors.surface.luminance() < 0.5f)
+                                    Color(0xFFA5D6A7) else Color(0xFF1B5E20)
+                                DiffLineKind.REMOVED -> colors.error
+                                else -> colors.onSurface
+                            }
+                            Text(
+                                line.ifEmpty { " " },
+                                Modifier
+                                    .fillMaxWidth()
+                                    .background(background)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                                fontFamily = codeFontFamily,
+                                fontSize = 11.sp,
+                                softWrap = false,
+                                color = foreground,
+                                fontWeight = if (kind == DiffLineKind.HEADER) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
             Button(
                 onClick = onConfirmRestore,
+                enabled = canRestore,
                 shape = UNIT_CONTROL_SHAPE,
                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
             ) {

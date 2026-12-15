@@ -45,7 +45,7 @@ internal fun EditorGutter(
 ) {
     val density = LocalDensity.current
     val measurer = rememberTextMeasurer(cacheSize = 256)
-    val currentLayout = layout?.takeIf { it.layoutInput.text.text == displayText }
+    val currentLayout = layout?.takeIf { val t = it.layoutInput.text.text; t === displayText || t == displayText }
     val rows by remember(currentLayout, projection, starts, folds, collapsed, numbers, digits, viewportHeight, scroll) {
         derivedStateOf {
             val textLayout = currentLayout ?: return@derivedStateOf emptyList<EditorGutterRow>()

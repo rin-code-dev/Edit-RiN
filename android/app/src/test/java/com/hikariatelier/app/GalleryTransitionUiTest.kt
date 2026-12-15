@@ -141,4 +141,44 @@ class GalleryTransitionUiTest {
         for (x in listOf(20, 60, 100)) assertEquals(0f, finalPixels[x, 20].green, 0.01f)
     }
 
+    @Test fun heldPressPreservesRestingMorphBoundsForOpenedWork() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val directory = Files.createTempDirectory("gallery-press").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        val images = PreviewImageRepository(directory, context.assets, scope)
+        var chosenBounds: Rect? = null
+        var opened = false
+        try {
+            val red = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).apply { eraseColor(android.graphics.Color.RED) }
+            images.file("other").also { it.parentFile!!.mkdirs() }.outputStream().use { red.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            compose.setContent {
+                MaterialTheme {
+                    InlineWorkGallery(
+                        listOf(Work("current", "Current", ""), Work("other", "Other", "")),
+                        activeId = "current", unsaved = false, sort = "名前順", cacheDir = directory,
+                        previewRevision = 0, updatedPreviewId = null, text = { it },
+                        onOpen = { _, _ -> opened = true }, onAdd = {}, state = rememberWorkGalleryState(),
+                        images = images, modifier = Modifier.fillMaxSize(), morphProgress = 1f,
+                        onPrepareOpen = { _, _, bounds -> chosenBounds = bounds }
+                    )
+                }
+            }
+            compose.waitUntil(10_000) { images.peek("other") != null }
+            compose.waitForIdle()
+            compose.onNodeWithText("Other").performTouchInput {
+                down(center)
+                advanceEventTime(120)
+            }
+            compose.mainClock.advanceTimeBy(120)
+            compose.onNodeWithText("Other").performTouchInput {
+                up()
+            }
+            compose.runOnIdle {
+                assertTrue(opened)
+                assertNotNull(chosenBounds)
+                assertTrue(chosenBounds!!.usableGalleryBounds())
+            }
+        } finally { images.close(); scope.cancel(); directory.deleteRecursively() }
+    }
+
 }

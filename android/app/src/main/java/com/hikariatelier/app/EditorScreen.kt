@@ -16,6 +16,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
@@ -41,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -75,6 +78,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.hikariatelier.app.ui.theme.AtelierTheme
+import com.hikariatelier.app.ui.theme.atelierAtmosphere
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -168,12 +173,13 @@ internal fun EditorScreen(
             it.id == activeWorkId
         } ?: works.firstOrNull()
 
-    val liveParameterCount by produceState(initialValue = 0, activeWorkId) {
+    val liveParameterNames by produceState(initialValue = emptySet<String>(), activeWorkId) {
         snapshotFlow {
-            val work = works.find { it.id == activeWorkId } ?: works.firstOrNull()
+            val currentWorks = sessionViewModel.worksState.value
+            val work = currentWorks.find { it.id == activeWorkId } ?: currentWorks.firstOrNull()
             val workId = work?.id ?: activeWorkId
             val currentText = sessionViewModel.editorValueState.value.text
-            val files = work?.files.orEmpty()
+            val files = work?.files?.toMap().orEmpty()
             val auxDrafts = files.keys.associateWith { name -> sessionViewModel.fileDrafts["$workId/$name"] }
             Triple(currentText, files, auxDrafts)
         }.collectLatest { (mainText, files, auxDrafts) ->
@@ -186,10 +192,11 @@ internal fun EditorScreen(
                         if (name != "sketch.js") put(name, auxDrafts[name] ?: saved)
                     }
                 }
-                workParameters(sources).size
+                workParameters(sources).mapTo(LinkedHashSet()) { it.name }
             }
         }
     }
+    val liveParameterCount = liveParameterNames.size
 
     var isError by preview::isError
 
@@ -297,13 +304,10 @@ internal fun EditorScreen(
 
     val snapshotBusy = sessionViewModel.snapshotOperationWorkId != null
     LaunchedEffect(activeWorkId) { snapshotViewModel.migrateLegacy() }
-    LaunchedEffect(showSnapshotSheet, activeWorkId, sessionViewModel.snapshotOperationWorkId) {
-        if (showSnapshotSheet && !snapshotBusy) snapshotViewModel.load()
-    }
 
     var showAspectRatioDialog by workManagementViewModel::showAspectRatioDialog
     var showRuntimeDialog by workManagementViewModel::showRuntimeDialog
-    var showParameterSheet by remember { mutableStateOf(false) }
+    var showParameterSheet by rememberSaveable { mutableStateOf(false) }
     var parameterFullscreen by rememberSaveable { mutableStateOf(false) }
     fun setParameterFullscreenMode(enabled: Boolean) {
         parameterFullscreen = enabled
@@ -348,7 +352,7 @@ internal fun EditorScreen(
     var expandedCanvasSwapped by rememberSaveable { mutableStateOf(false) }
 
     var isPreviewRecording by recordingViewModel::isPreviewRecording
-    var showRecordingFormatDialog by remember {
+    var showRecordingFormatDialog by rememberSaveable {
         mutableStateOf(false)
     }
     var recordingFormatLabel by recordingViewModel::recordingFormatLabel
@@ -583,6 +587,11 @@ internal fun EditorScreen(
     val dialogCoordinator = remember { WorkDialogCoordinator() }
     LaunchedEffect(activeWorkId, sessionViewModel.blockEditorActivationGeneration) {
         dialogCoordinator.invalidateForWorkChange(activeWorkId, sessionViewModel.blockEditorActivationGeneration)
+    }
+    val showUnifiedHistory = showSnapshotSheet || showHistoryDialog ||
+        dialogCoordinator.isCurrent<WorkDialogDestination.HistoryAndSnapshots>()
+    LaunchedEffect(showUnifiedHistory, activeWorkId, sessionViewModel.snapshotOperationWorkId) {
+        if (showUnifiedHistory && !snapshotBusy) snapshotViewModel.load()
     }
 
     suspend fun flushOwnedBlockEditor(owner: String, activation: Long, requireEditable: Boolean = false): Boolean =
@@ -1241,11 +1250,6 @@ internal fun EditorScreen(
         workGalleryState.jumpToWork(activeWorkId)
     }
     val workDatabase = remember(applicationContext) { WorkDatabase.getInstance(applicationContext) }
-    LaunchedEffect(works) {
-        withContext(Dispatchers.IO) {
-            runCatching { workDatabase.syncAllWorks(works) }
-        }
-    }
 
     var pendingGalleryCodeJump by remember { mutableStateOf<Pair<GalleryCodeMatch, String>?>(null) }
     LaunchedEffect(activeWorkId, activeWork?.bodyLoaded, galleryPresent, pendingGalleryCodeJump) {
@@ -1288,7 +1292,7 @@ internal fun EditorScreen(
         WorkGalleryActions(state = workGalleryState, onDismiss = ::closeWorkGallery,
             text = { uiText(it) }, sort = settingsViewModel.workSort,
             onSort = { settingsViewModel.workSort = it }, modifier = modifier, buttonSize = buttonSize,
-            busy = assetBusy, canDeleteSelection = workGalleryState.selectedIds.size < works.size,
+            busy = assetBusy, canDeleteSelection = workGalleryState.selectedIds.size < works.count { !it.isSample },
             showManageTags = showManageTags,
             onMoveSelection = { workManagementViewModel.galleryMoveIds = workGalleryState.selectedIds },
             onTagSelection = {
@@ -1309,91 +1313,18 @@ internal fun EditorScreen(
 
     @Composable
     fun LandscapeGalleryBar(visibleCount: Int) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .heightIn(min = 38.dp)
-                .padding(start = 2.dp, end = 2.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (workGalleryState.searching && !workGalleryState.selecting) {
-                WorkGallerySearch(
-                    state = workGalleryState,
-                    text = { uiText(it) },
-                    interactive = gallerySettled,
-                    modifier = Modifier.weight(1f),
-                    compact = true
-                )
-            } else {
-                Row(
-                    Modifier
-                        .weight(1f)
-                        .heightIn(min = 36.dp)
-                        .clip(UNIT_CONTROL_SHAPE)
-                        .clickable(enabled = !assetBusy) {
-                            if (workGalleryState.selecting) toggleAllGallerySelection() else jumpToEditingWork()
-                        }
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        if (workGalleryState.selecting)
-                            "${workGalleryState.selectedIds.size} · ${uiText("選択中")}"
-                        else galleryFolderLabel(workGalleryState.selectedFolder) { uiText(it) },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (!workGalleryState.selecting) {
-                        Text(
-                            visibleCount.toString(),
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = colors.outline,
-                            maxLines = 1
-                        )
-                    }
-                    val selectedTag = workGalleryState.selectedTag
-                    if (!workGalleryState.selecting && selectedTag != null) {
-                        Surface(
-                            onClick = { workGalleryState.selectedTag = null },
-                            shape = RoundedCornerShape(8.dp),
-                            color = colors.primary.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                "#$selectedTag ×",
-                                Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    val subtitle = if (workGalleryState.selecting) {
-                        uiText("すべて選択 / 解除")
-                    } else {
-                        activeWork?.title?.takeIf { it.isNotEmpty() }?.let { "· $it" }.orEmpty()
-                    }
-                    if (subtitle.isNotEmpty()) {
-                        Text(
-                            subtitle,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                    }
-                }
-            }
-            GalleryActions(buttonSize = 36.dp, showManageTags = false)
-        }
+        EditorLandscapeGalleryBar(
+            visibleCount = visibleCount,
+            workGalleryState = workGalleryState,
+            gallerySettled = gallerySettled,
+            assetBusy = assetBusy,
+            activeWorkTitle = activeWork?.title,
+            colors = colors,
+            onToggleAllSelection = ::toggleAllGallerySelection,
+            onJumpToEditingWork = ::jumpToEditingWork,
+            textTranslator = { s, args -> uiText(s, *args) },
+            galleryActions = { GalleryActions(buttonSize = 36.dp, showManageTags = false) }
+        )
     }
 
     @Composable
@@ -1496,7 +1427,7 @@ internal fun EditorScreen(
             activeWork = activeWork,
             canUndo = undoStack.isNotEmpty(),
             canRedo = redoStack.isNotEmpty(),
-            canDelete = activeWork?.isSample != true && works.size > 1,
+            canDelete = activeWork?.isSample != true && works.count { !it.isSample } > 1,
             hasUnsavedChanges = hasUnsavedChanges,
             isLandscape = isLandscape,
             manualRotation = manualRotation,
@@ -2032,89 +1963,27 @@ internal fun EditorScreen(
 
     @Composable
     fun ControlBar() {
-        val barHeight = if (isLandscape) 32.dp else 36.dp
-        val unitBorderColor = if (isError || hasConsoleError) {
-            colors.error.copy(alpha = 0.85f)
-        } else {
-            colors.outlineVariant
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isLandscape) {
-                        Modifier.height(36.dp).padding(vertical = 2.dp)
-                    } else {
-                        Modifier.padding(top = if (showResizeHandles) 0.dp else 4.dp, bottom = 6.dp)
-                    }
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Surface(
-                shape = UNIT_CONTROL_SHAPE,
-                color = colors.surface,
-                border = BorderStroke(UNIT_BORDER_WIDTH, unitBorderColor),
-                tonalElevation = 0.dp
-            ) {
-                Row(
-                    modifier = Modifier.height(barHeight).padding(end = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    RunStatusControls(
-                        isError = isError,
-                        isPaused = isPaused,
-                        hasPendingChanges = previewHasChanges && !preview.isLoading,
-                        colors = colors,
-                        height = barHeight,
-                        buttonSize = if (isLandscape) 26.dp else 28.dp,
-                        iconSize = if (isLandscape) 15.dp else 16.dp,
-                        onTogglePause = ::togglePreviewPlayback,
-                        onReload = { runSketch() },
-                        textTranslator = { s, args -> uiText(s, *args) },
-                        onStepFrame = { preview.stepFrame() },
-                        borderless = true
-                    )
-
-                    Box(
-                        Modifier
-                            .padding(horizontal = 2.dp)
-                            .width(1.dp)
-                            .height(16.dp)
-                            .background(colors.outlineVariant.copy(alpha = UNIT_HAIRLINE_ALPHA))
-                    )
-
-                    ConsoleButton(
-                        hasError = hasConsoleError,
-                        entryCount = consoleEntries.size,
-                        colors = colors,
-                        height = barHeight,
-                        minWidth = if (isLandscape) 32.dp else 34.dp,
-                        iconSize = if (isLandscape) 15.dp else 16.dp,
-                        onClick = { showConsole = !showConsole },
-                        textTranslator = { s, args -> uiText(s, *args) },
-                        borderless = true
-                    )
-
-                    ParameterButton(borderless = true)
-
-                    PreviewActionsToggleButton(borderless = true)
-                }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            SaveRestoreControls(
-                hasUnsavedChanges = hasUnsavedChanges,
-                colors = colors,
-                height = barHeight,
-                buttonSize = if (isLandscape) 26.dp else 28.dp,
-                iconSize = if (isLandscape) 16.dp else 17.dp,
-                onSnapshot = { editUserWork { showSnapshotSheet = true } },
-                onRestore = { restoreCurrentWork() },
-                onSave = { saveCurrentWork() },
-                textTranslator = { s, args -> uiText(s, *args) }
-            )
-        }
+        EditorControlBar(
+            isLandscape = isLandscape,
+            showResizeHandles = showResizeHandles,
+            isError = isError,
+            hasConsoleError = hasConsoleError,
+            isPaused = isPaused,
+            hasPendingChanges = previewHasChanges && !preview.isLoading,
+            consoleEntryCount = consoleEntries.size,
+            hasUnsavedChanges = hasUnsavedChanges,
+            colors = colors,
+            onTogglePause = ::togglePreviewPlayback,
+            onReload = { runSketch() },
+            onStepFrame = { preview.stepFrame() },
+            onToggleConsole = { showConsole = !showConsole },
+            onSnapshot = { editUserWork { showSnapshotSheet = true } },
+            onRestore = { restoreCurrentWork() },
+            onSave = { saveCurrentWork() },
+            textTranslator = { s, args -> uiText(s, *args) },
+            parameterButton = { ParameterButton(borderless = true) },
+            previewActionsToggleButton = { PreviewActionsToggleButton(borderless = true) }
+        )
     }
 
     @Composable
@@ -2185,7 +2054,7 @@ internal fun EditorScreen(
 
     val projectCompletionSymbols = rememberProjectCompletionSymbols(
         activeWorkId, editingFile, editingText, editorText, activeWork?.files.orEmpty(),
-        sessionViewModel, codeCompletion && editingJavaScript
+        sessionViewModel, editorFocused && codeCompletion && editingJavaScript
     )
     val completionSupported = editingJavaScript || projectTextSyntax(editingFile) == ProjectTextSyntax.SHADER
     val editorSuggestions = remember(editingValue.text, editingValue.selection, editorFocused,
@@ -2205,6 +2074,7 @@ internal fun EditorScreen(
             visible = editorFocused && codeCompletion && completionSupported && !inlineSearchVisible,
             codeFontFamily = codeFontFamily,
             colors = colors,
+            declaredParamNames = liveParameterNames,
             textTranslator = { s, args -> uiText(s, *args) },
             onApplyCompletion = { value ->
                 applyEditorChange(value)
@@ -2345,141 +2215,161 @@ internal fun EditorScreen(
 
     Scaffold(
         snackbarHost = { SnackbarHost(deletionSnackbar, Modifier.imePadding()) },
-        containerColor =
-            colors.background,
+        containerColor = Color.Transparent,
 
         contentWindowInsets =
             appInsets
     ) { innerPadding ->
 
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .atelierAtmosphere(colors.background, AtelierTheme.colors)
+        ) {
 
-            EditorWorkspaceLayout(
-                state = EditorWorkspaceState(
-                    isLandscape = isLandscape,
-                    editorFocused = (editorFocused || inlineSearchVisible) && !galleryPresent,
-                    keyboardVisible = keyboardVisible && !galleryPresent,
-                    showResizeHandles = showResizeHandles,
-                    showConsole = showConsole,
-                    showEditorAccessoryBar = showEditorAccessoryBar && !inlineSearchVisible && !sessionViewModel.sampleReadOnly,
-                    compactPreview = compactPreview,
-                    hideEditingPreview = hideEditingPreview,
-                    themeMode = themeMode,
-                    workPreviewRatio = workPreviewRatio,
-                    animatedLandscapePreviewFraction = animatedLandscapePreviewFraction,
-                    landscapeEditorOnLeft = landscapeEditorOnLeft,
-                    previewActionsExpanded = previewActionsExpanded,
-                    landscapePreviewFraction = landscapePreviewFraction,
-                    showLandscapeSplitLabel = showLandscapeSplitLabel,
-                    activeWorkId = activeWorkId,
-                    previewRatioSelection = previewRatioSelection,
-                    portraitRatioDragging = portraitRatioDragging,
-                    codeFontFamily = codeFontFamily,
-                    hasVisibleCompletions = editorSuggestions.isNotEmpty() && !inlineSearchVisible,
-                    showParameterPanel = showParameterSheet,
-                    isSample = sessionViewModel.sampleReadOnly || activeWork?.isSample == true,
-                    galleryVisible = galleryPresent,
-                    galleryProgress = 0f,
-                    galleryProgressProvider = galleryProgressProvider,
-                    gallerySettled = gallerySettled,
-                    pipModeWhenEditing = compactPreview && !showExpandedPreview,
-                    autoRunEnabled = sessionViewModel.autoRunEnabled,
-                    previewHasChanges = previewHasChanges && !preview.isLoading,
-                    pipSizePreset = sessionViewModel.pipSizePreset,
-                    pipTranslucent = sessionViewModel.pipTranslucent,
-                    pipMinimized = sessionViewModel.pipMinimized,
-                    pipSnapCorner = sessionViewModel.pipSnapCorner,
-                    pipAutoGhosted = sessionViewModel.pipAutoGhosted,
-                    blockModeFullscreen = isBlockModeFullscreen,
-                    parameterFullscreen = showParameterSheet && (!isLandscape || parameterFullscreen) && !galleryPresent
-                ),
-                actions = EditorWorkspaceActions(
-                    onSplitChanged = { landscapePreviewFraction = it },
-                    onSplitLabelChanged = { showLandscapeSplitLabel = it },
-                    onPortraitDraggingChanged = { portraitRatioDragging = it },
-                    onDraftPreviewRatio = { updateActiveWorkPreviewRatio(it, persist = false) },
-                    onCommitPreviewRatio = { workManagementViewModel.commitPreviewRatio() },
-                    onSavePreviewRatio = { updateActiveWorkPreviewRatio(it) },
-                    onToggleAutoRun = { sessionViewModel.autoRunEnabled = !sessionViewModel.autoRunEnabled },
-                    onRunNow = { runSketch() },
-                    onPipSizePresetChanged = { sessionViewModel.pipSizePreset = it },
-                    onPipTranslucentChanged = { sessionViewModel.pipTranslucent = it },
-                    onPipMinimizedChanged = { sessionViewModel.pipMinimized = it },
-                    onPipSnapCornerChanged = { sessionViewModel.pipSnapCorner = it },
-                    onPipCanvasTap = { coords, offset ->
-                        sessionViewModel.pipCanvasTapHandler?.invoke(coords, offset)
-                    },
-                    onExpandPipFullscreen = { openFullPreviewFromEditor() }
-                ),
-                slots = EditorWorkspaceSlots(
-                    workBar = { WorkBar() }, landscapeBar = { LandscapeUnifiedBar() },
-                    controlBar = { ControlBar() }, console = { ConsolePanel(it) },
-                    previewActions = { PreviewActionsTray(it) }, editor = { EditorArea(it) },
-                    pipPreview = { PipPreviewArea(it) },
-                    parameterPanel = { modifier ->
-                        LiveParameterPanel(
-                            work = activeWork,
-                            editorText = editorText,
-                            sessionViewModel = sessionViewModel,
-                            workManagementViewModel = workManagementViewModel,
-                            preview = preview,
-                            textTranslator = { source, args -> uiText(source, *args) },
-                            onDismiss = {
+            val workspaceState = EditorWorkspaceState(
+                isLandscape = isLandscape,
+                editorFocused = (editorFocused || inlineSearchVisible) && !galleryPresent,
+                keyboardVisible = keyboardVisible && !galleryPresent,
+                showResizeHandles = showResizeHandles,
+                showConsole = showConsole,
+                showEditorAccessoryBar = showEditorAccessoryBar && !inlineSearchVisible && !sessionViewModel.sampleReadOnly,
+                compactPreview = compactPreview,
+                hideEditingPreview = hideEditingPreview,
+                themeMode = themeMode,
+                workPreviewRatio = workPreviewRatio,
+                animatedLandscapePreviewFraction = animatedLandscapePreviewFraction,
+                landscapeEditorOnLeft = landscapeEditorOnLeft,
+                previewActionsExpanded = previewActionsExpanded,
+                landscapePreviewFraction = landscapePreviewFraction,
+                showLandscapeSplitLabel = showLandscapeSplitLabel,
+                activeWorkId = activeWorkId,
+                previewRatioSelection = previewRatioSelection,
+                portraitRatioDragging = portraitRatioDragging,
+                codeFontFamily = codeFontFamily,
+                hasVisibleCompletions = editorSuggestions.isNotEmpty() && !inlineSearchVisible,
+                showParameterPanel = showParameterSheet,
+                isSample = sessionViewModel.sampleReadOnly || activeWork?.isSample == true,
+                galleryVisible = galleryPresent,
+                galleryProgress = 0f,
+                galleryProgressProvider = galleryProgressProvider,
+                gallerySettled = gallerySettled,
+                pipModeWhenEditing = compactPreview && !showExpandedPreview,
+                autoRunEnabled = sessionViewModel.autoRunEnabled,
+                previewHasChanges = previewHasChanges && !preview.isLoading,
+                pipSizePreset = sessionViewModel.pipSizePreset,
+                pipTranslucent = sessionViewModel.pipTranslucent,
+                pipMinimized = sessionViewModel.pipMinimized,
+                pipSnapCorner = sessionViewModel.pipSnapCorner,
+                pipAutoGhosted = sessionViewModel.pipAutoGhosted,
+                blockModeFullscreen = isBlockModeFullscreen,
+                parameterFullscreen = showParameterSheet && (!isLandscape || parameterFullscreen) && !galleryPresent
+            )
+            val workspaceActions = EditorWorkspaceActions(
+                onSplitChanged = { landscapePreviewFraction = it },
+                onSplitLabelChanged = { showLandscapeSplitLabel = it },
+                onPortraitDraggingChanged = { portraitRatioDragging = it },
+                onDraftPreviewRatio = { updateActiveWorkPreviewRatio(it, persist = false) },
+                onCommitPreviewRatio = { workManagementViewModel.commitPreviewRatio() },
+                onSavePreviewRatio = { updateActiveWorkPreviewRatio(it) },
+                onToggleAutoRun = { sessionViewModel.autoRunEnabled = !sessionViewModel.autoRunEnabled },
+                onRunNow = { runSketch() },
+                onPipSizePresetChanged = { sessionViewModel.pipSizePreset = it },
+                onPipTranslucentChanged = { sessionViewModel.pipTranslucent = it },
+                onPipMinimizedChanged = { sessionViewModel.pipMinimized = it },
+                onPipSnapCornerChanged = { sessionViewModel.pipSnapCorner = it },
+                onPipCanvasTap = { coords, offset ->
+                    sessionViewModel.pipCanvasTapHandler?.invoke(coords, offset)
+                },
+                onExpandPipFullscreen = { openFullPreviewFromEditor() }
+            )
+            val workspaceSlots = EditorWorkspaceSlots(
+                workBar = { WorkBar() }, landscapeBar = { LandscapeUnifiedBar() },
+                controlBar = { ControlBar() }, console = { ConsolePanel(it) },
+                previewActions = { PreviewActionsTray(it) }, editor = { EditorArea(it) },
+                pipPreview = { PipPreviewArea(it) },
+                parameterPanel = { modifier ->
+                    LiveParameterPanel(
+                        work = activeWork,
+                        editorText = editorText,
+                        sessionViewModel = sessionViewModel,
+                        workManagementViewModel = workManagementViewModel,
+                        preview = preview,
+                        textTranslator = { source, args -> uiText(source, *args) },
+                        onDismiss = {
+                            showParameterSheet = false
+                            parameterFullscreen = false
+                        },
+                        onJumpToParameter = { paramName ->
+                            val currentSources = activeWork?.files.orEmpty().mapValues { (name, code) ->
+                                sessionViewModel.fileDrafts["${activeWork?.id}/$name"] ?: code
+                            } + ("sketch.js" to editorText)
+                            findParameterDeclarationLine(currentSources, paramName)?.let { (file, line) ->
+                                navigateToSource(file, line)
                                 showParameterSheet = false
                                 parameterFullscreen = false
-                            },
-                            onJumpToParameter = { paramName ->
-                                val currentSources = activeWork?.files.orEmpty().mapValues { (name, code) ->
-                                    sessionViewModel.fileDrafts["${activeWork?.id}/$name"] ?: code
-                                } + ("sketch.js" to editorText)
-                                findParameterDeclarationLine(currentSources, paramName)?.let { (file, line) ->
-                                    navigateToSource(file, line)
-                                    showParameterSheet = false
-                                    parameterFullscreen = false
-                                }
-                            },
-                            modifier = modifier,
-                            isFullscreen = !isLandscape || parameterFullscreen,
-                            onToggleFullscreen = if (isLandscape) ({ setParameterFullscreenMode(!parameterFullscreen) }) else null
-                        )
-                    },
-                    completions = { CompletionBar(it) }, accessory = { EditorAccessoryBar(it) },
-                    preview = { MainPreviewArea(it) },
-                    gallery = { InlineGallery(it) },
-                    landscapeGalleryBar = {},
-                    landscapeRail = { LandscapeRail(it) },
-                    previewChrome = { modifier ->
-                        WorkGalleryPreviewChrome(galleryPreviewBounds, modifier, visible = liftPreviewChrome) {
-                            Box(Modifier.fillMaxSize().galleryChrome(galleryProgressProvider, GalleryPart.SECONDARY)) {
-                                PreviewChrome()
                             }
+                        },
+                        modifier = modifier,
+                        isFullscreen = !isLandscape || parameterFullscreen,
+                        onToggleFullscreen = if (isLandscape) ({ setParameterFullscreenMode(!parameterFullscreen) }) else null
+                    )
+                },
+                completions = { CompletionBar(it) }, accessory = { EditorAccessoryBar(it) },
+                preview = { MainPreviewArea(it) },
+                gallery = { InlineGallery(it) },
+                landscapeGalleryBar = {},
+                landscapeRail = { LandscapeRail(it) },
+                previewChrome = { modifier ->
+                    WorkGalleryPreviewChrome(galleryPreviewBounds, modifier, visible = liftPreviewChrome) {
+                        Box(Modifier.fillMaxSize().galleryChrome(galleryProgressProvider, GalleryPart.SECONDARY)) {
+                            PreviewChrome()
                         }
-                    },
-                    galleryPreview = { modifier ->
-                        WorkGalleryPreview(
-                            bitmap = galleryPreviewBitmap,
-                            start = galleryPreviewBounds, end = galleryThumbnailBounds,
-                            progressProvider = galleryProgressProvider, modifier = modifier,
-                            visible = (galleryPresent && !gallerySettled) || (!galleryPresent && galleryHandoffActive),
-                            opacityProvider = galleryHandoffOpacityProvider
-                        )
                     }
-                ),
+                },
+                galleryPreview = { modifier ->
+                    WorkGalleryPreview(
+                        bitmap = galleryPreviewBitmap,
+                        start = galleryPreviewBounds, end = galleryThumbnailBounds,
+                        progressProvider = galleryProgressProvider, modifier = modifier,
+                        visible = (galleryPresent && !gallerySettled) || (!galleryPresent && galleryHandoffActive),
+                        opacityProvider = galleryHandoffOpacityProvider
+                    )
+                }
+            )
+            val workspaceOverlayVisibilityModifier = Modifier
+                .consumeWindowInsets(innerPadding)
+                .graphicsLayer { alpha = if (showSettings) 0f else 1f }
+                .then(if (showSettings) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+                .focusProperties { if (showSettings) canFocus = false }
+                .onPreviewKeyEvent { showSettings }
+                .blockGalleryInput(showSettings)
+
+            EditorWorkspaceLayout(
+                state = workspaceState,
+                actions = workspaceActions,
+                slots = workspaceSlots,
                 textTranslator = { source, args -> uiText(source, *args) },
-                modifier = Modifier
-                    .padding(innerPadding)
-                    .consumeWindowInsets(innerPadding)
-                    .graphicsLayer { alpha = if (showSettings) 0f else 1f }
-                    .then(if (showSettings) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
-                    .focusProperties { if (showSettings) canFocus = false }
-                    .onPreviewKeyEvent { showSettings }
-                    .blockGalleryInput(showSettings)
+                contentInsets = innerPadding,
+                drawAtmosphere = false,
+                modifier = workspaceOverlayVisibilityModifier
             )
 
+            val reducedMotion = rememberReducedMotionEnabled()
             AnimatedVisibility(
                 visible = showSettings,
-                enter = fadeIn(tween(150)),
-                exit = fadeOut(tween(110)),
+                enter = if (reducedMotion) {
+                    fadeIn(tween(150))
+                } else {
+                    fadeIn(tween(ATELIER_ENTER_MS, easing = FastOutSlowInEasing)) +
+                        scaleIn(initialScale = ATELIER_MODAL_ENTER_SCALE, animationSpec = tween(ATELIER_ENTER_MS, easing = FastOutSlowInEasing))
+                },
+                exit = if (reducedMotion) {
+                    fadeOut(tween(110))
+                } else {
+                    fadeOut(tween(ATELIER_EXIT_MS)) +
+                        scaleOut(targetScale = ATELIER_PANEL_EXIT_SCALE, animationSpec = tween(ATELIER_EXIT_MS))
+                },
                 modifier = Modifier.fillMaxSize()
             ) {
                 SettingsScreen(
@@ -2527,9 +2417,10 @@ internal fun EditorScreen(
                     ),
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(colors.background)
-                        .padding(innerPadding)
+                        .atelierAtmosphere(colors.background, AtelierTheme.colors)
                         .consumeWindowInsets(innerPadding),
+                    contentInsets = innerPadding,
+                    drawAtmosphere = false,
                     folderName = selectedFolderName,
                     assets = assets,
                     updateViewModel = updateViewModel,
@@ -2746,16 +2637,3 @@ internal fun EditorScreen(
         textTranslator = { s, args -> uiText(s, *args) }
     )
 }
-
-/** Alpha leaves controls interactive; disable their input and accessibility while covered. */
-private fun Modifier.blockGalleryInput(blocked: Boolean): Modifier =
-    then(if (blocked) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
-        .focusProperties { if (blocked) canFocus = false }
-        .onPreviewKeyEvent { blocked }
-        .pointerInput(blocked) {
-            if (blocked) awaitPointerEventScope {
-                while (true) {
-                    awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                }
-            }
-        }

@@ -359,6 +359,17 @@ class EditorSessionViewModel : ViewModel() {
         invalidateBlockDocumentRevision(workId)
         blockEditorDrafts.keys.retainAll(retainedIds)
         blockEditorValues.keys.retainAll(retainedIds)
+        fun isRetainedKey(key: String): Boolean {
+            val slash = key.indexOf('/')
+            val owner = if (slash >= 0) key.substring(0, slash) else key
+            return owner in retainedIds
+        }
+        editorScrolls.keys.retainAll(::isRetainedKey)
+        fileDrafts.keys.retainAll(::isRetainedKey)
+        fileEditorValues.keys.retainAll(::isRetainedKey)
+        codeFoldStates.keys.retainAll(::isRetainedKey)
+        fileUndoStacks.keys.retainAll(::isRetainedKey)
+        fileRedoStacks.keys.retainAll(::isRetainedKey)
         if (!skipCurrentEditorCapture && previousId != workId && previousId in retainedIds) {
             mainEditorPositions[previousId] = editorValueState.value.selection
             mainEditorResumes.remove(previousId)
@@ -434,6 +445,16 @@ class EditorSessionViewModel : ViewModel() {
         codeFoldStates.keys.filter { workId == null || it.startsWith("$workId/") }
             .forEach { codeFoldStates.remove(it) }
         auxiliaryEditorGeneration++
+    }
+
+    internal fun resetBlockEditorState(workId: String) {
+        if (workId == activeWorkIdState.value) {
+            clearBlockInputDraft()
+            blockEditorActivationGeneration++
+        }
+        blockEditorDrafts.remove(workId)
+        blockEditorValues.remove(workId)
+        invalidateBlockDocumentRevision(workId)
     }
 
     fun clearAuxiliaryEditor(workId: String, fileName: String) {
@@ -515,6 +536,7 @@ class EditorSessionViewModel : ViewModel() {
         targetRedoStack: androidx.compose.runtime.snapshots.SnapshotStateList<TextFieldValue> = redoStack
     ) {
         if (nextValue.text != currentValue.text) {
+            suppressAutoRunOnce = false
             val change = editorTextChange(currentValue, nextValue)
             if (targetUndoStack === undoStack) {
                 invalidateBlockDocumentRevision(activeWorkIdState.value)

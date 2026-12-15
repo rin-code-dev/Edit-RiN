@@ -4,6 +4,7 @@
   const $ = id => document.getElementById(id);
   const C = EditRinBlockCatalogue;
   const E = typeof EditRinEasyBlocks !== 'undefined' ? EditRinEasyBlocks : null;
+  const H = EditRinEditorHelpers;
   // Some Android WebViews start with a zero-height CSS layout viewport even after
   // their native view is measured. Percentage/vh heights then keep the editor blank.
   // Use the measured window height and refresh it when the Compose pane changes size.
@@ -17,26 +18,7 @@
   addEventListener('resize', resizeViewport);
   window.visualViewport?.addEventListener('resize', resizeViewport);
   addEventListener('pageshow', resizeViewport);
-  const TEXT = {
-    connecting:['接続しています…','Connecting…','正在连接…'], ready:['ブロックを組み立てて、同じ作品のコードを編集できます。','Build blocks to edit this work’s JavaScript.','组装积木来编辑同一作品的 JavaScript。'],
-    program:['作品の処理','Program','程序'], orphan:['外したブロックは実行されません。','Detached blocks do not run.','未连接的积木不会执行。'],
-    search:['ブロックを検索','Search blocks','搜索积木'], all:['すべて','All','全部'], examples:['完成例','Examples','示例'], undo:['元に戻す','Undo','撤销'], redo:['やり直す','Redo','重做'], fit:['全体を表示','Fit blocks','适合屏幕'], runtime:['実行環境','Runtime settings','运行环境'], help:['操作の説明','Block editor help','积木编辑帮助'], cancel:['キャンセル','Cancel','取消'],
-    fullscreen:['全画面','Full screen','全屏'], exitFullscreen:['分割表示','Split view','分屏'],
-    readOnly:['この作品は閲覧専用です。','This work is read only.','此作品为只读。'], syntax:['コードに構文エラーがあります。表示中のブロックは編集できません。ドキュメントバーの「コード」で修正すると再開できます。','The code has a syntax error. The displayed blocks cannot be edited. Switch to Code in the document bar to fix it.','代码有语法错误，当前显示的积木无法编辑。请在文档栏切换到代码并修复。'],
-    busy:['変更を反映しています…','Applying change…','正在应用更改…'], rejected:['変更を適用できませんでした。最新のコードから表示を戻しました。','The change could not be applied. Restored blocks from the current code.','无法应用更改。已从当前代码恢复积木。'],
-    unsupported:['この接続の変更は安全にコードへ反映できません。コードで編集してください。','This connection cannot be changed safely here. Edit it in code.','无法安全地更改此连接。请在代码中编辑。'],
-    code:['コードで編集','Edit in code','在代码中编辑'], insert:['追加する場所','Where to insert','插入位置'], before:['選択した処理の前','Before selected statement','所选语句之前'], after:['選択した処理の後','After selected statement','所选语句之后'], inside:['選択した処理の中','Inside selected statement','所选语句内部'], append:['作品の最後','End of program','程序末尾'], tray:['未接続の部品として置く','Keep as detached block','保留为未连接的积木'], replace:['選択した値を置き換える','Replace selected value','替换所选值'],
-    replaceTitle:['完成例で作品を置き換える','Replace work with example','用示例替换作品'], replaceDescription:['現在のコードを完成例に置き換えます。元に戻す操作で復元できます。','This replaces the current code. Undo restores your previous work.','这将替换当前代码。撤销可恢复原作品。'], confirm:['置き換える','Replace','替换'],
-    sound:['このブロックには p5.sound が必要です。実行環境から有効にしてください。','This block requires p5.sound. Enable it in Runtime settings.','此积木需要 p5.sound。请在运行环境中启用。'],
-    custom:['複雑なコードはそのまま保持しています。タップしてコードで編集できます。','Custom code is preserved. Open it in the code editor to change it.','已保留自定义代码。请打开代码编辑器进行修改。'],
-    empty:['検索に一致するブロックがありません。','No matching blocks.','没有匹配的积木。'],
-    helpBody:['画面下の「＋ ブロックを追加」からハーフシートを開き、ブロックをタップして追加します。シート上部の「追加する場所」で挿入先（選択した処理の後・中・作品の最後など）を切り替えられます。\nブロック上の色スウォッチや数値カプセルをタップすると、その場で直接変更できます。ブロック本体をタップすると、操作バー（複製・削除・コード表示など）が開きます。\nブロックを移動するときは少し長押ししてからドラッグします。2本指のピンチ操作で拡大・縮小できます。\n上部バーやPiP小窓の全画面ボタンから、作品を大きくプレビューできます。右下のメニューからは分割表示への切り替えも行えます。\n外したブロックは保存されますが実行されません。変更は構文を検証してからコードへ反映され、元のコードは安全に保たれます。','Open the half-sheet from "+ Add block" at the bottom and tap a block to insert it. Use the "Where to insert" bar at the top of the sheet to switch the target (after/inside selected statement, end of program, etc.).\nTap a color swatch or value capsule on a block to edit it directly in place. Tap a block body to show its action bar (duplicate, delete, code preview, etc.).\nTo move a block, press and hold it briefly, then drag. Pinch with two fingers to zoom.\nUse the full-screen preview button in the top bar or floating PiP header to inspect your artwork at full size, or switch to split view from the More actions menu.\nDetached blocks are saved but do not run. Changes are syntax-checked before updating your source code.','点击底部的“＋ 添加积木”打开半屏面板，点击积木即可插入。可通过面板顶部的“插入位置”栏切换目标位置（所选语句之后、内部、程序末尾等）。\n点击积木上的颜色色块或数值胶囊可直接就地修改。点击积木本体会显示操作栏（复制、删除、代码预览等）。\n移动积木时，先按住片刻再拖动。双指捏合可缩放画布。\n点击顶部栏或悬浮小窗标题栏的全屏按钮可全屏预览作品，也可在右下角菜单中切换分屏视图。\n未连接的积木会保存但不会执行。所有更改都会先进行语法检查，确保原始代码安全。'],
-    add:['追加','Add','添加'], more:['その他の操作','More options','更多操作'], zoomReset:['拡大率を100%に戻す','Reset zoom to 100%','缩放重置为 100%'], close:['閉じる','Close','关闭'],
-    actItems:['項目を編集','Edit items','编辑项目'], actCode:['コード','Code','代码'], actDuplicate:['複製','Duplicate','复制'], actDelete:['削除','Delete','删除'], actColor:['色','Color','颜色'], actNumber:['数値','Number','数值'], actName:['名前','Name','名称'], actCollapse:['折りたたむ','Collapse','折叠'], actExpand:['展開','Expand','展开'], actError:['エラー','Error','错误'], actMore:['その他','More','更多'],
-    easyMode:['かんたん','Easy','简易'], detailedMode:['詳細','Detailed','详细'], switchToEasy:['かんたんブロックに切り替え','Switch to Easy blocks','切换到简易积木'], switchToDetailed:['詳細ブロックに切り替え','Switch to Detailed blocks','切换到详细积木'],
-    codePreview:['コードプレビュー','Code preview','代码预览'], openInEditor:['テキストエディタで開く','Open in editor','在代码编辑器中打开'], copied:['コピーしました','Copied','已复制'], copy:['コピー','Copy','复制'], selectedBlock:['選択ブロック','Selected block','已选积木'], entireProgram:['作品全体のコード','Entire program code','全部作品代码'], copyFailed:['コピーできませんでした','Failed to copy','复制失败'], jumpToCode:['コードで位置を確認','Jump to code','在代码中查看'],
-    waiting:['ブロックエディターの応答がありません。コードは保持されています。モードを切り替えて再度開いてください。','The block editor is not responding. Your code is preserved. Switch modes and open it again.','积木编辑器无响应。代码已保留。请切换模式后重新打开。'],
-  };
+  const TEXT = H.TEXT;
   let language = 'ja', localeGeneration = 0, localeWork = Promise.resolve();
   const localeCache = new Map();
   const tr = key => (TEXT[key] || [key,key,key])[language === 'en' ? 1 : language === 'zh' ? 2 : 0];
@@ -63,7 +45,7 @@
     let index=projectionIndexes.get(projection);if(!index){index=new Map(projection.nodes.map(node=>[node.id,node]));projectionIndexes.set(projection,index);}
     return index.get(id)||null;
   }
-  const hash = text => { let n=2166136261; for(let i=0;i<text.length;i++){n^=text.charCodeAt(i);n=Math.imul(n,16777619);}return (n>>>0).toString(36); };
+  const hash = H.hash;
   const fieldsOf = node => node.fields || {};
   function status(message, error) {
     if(operationError&&!error){message=operationError;error=true;}
@@ -72,7 +54,7 @@
   }
   function failOperation(message){operationError=message||tr('rejected');status(operationError,true);}
   function clearOperationError(){operationError=null;$('statusDismiss').hidden=true;}
-  function displayPreferences(value){return {fontSize:Number.isFinite(Number(value?.fontSize))?Math.max(12,Math.min(22,Number(value.fontSize))):12.5,density:value?.density==='comfortable'?'comfortable':'standard'};}
+  const displayPreferences = H.displayPreferences;
   async function applyDisplayPreferences(value,notify=true){
     const next=displayPreferences(value);if(JSON.stringify(next)===JSON.stringify(state.displayPreferences))return;
     rememberView();state.displayPreferences=next;
@@ -134,7 +116,7 @@
   }
   // The native host sends the app's Material colour scheme. Only plain #RRGGBB
   // values are accepted, then exposed as CSS variables shared by the chrome and Blockly.
-  const THEME_VARS={background:'--bg',surface:'--surface',surfaceContainerLow:'--surface-low',surfaceContainer:'--surface-container',surfaceContainerHigh:'--surface-high',surfaceContainerHighest:'--surface-highest',surfaceContainerLowest:'--surface-lowest',onSurface:'--text',onSurfaceVariant:'--muted',outline:'--outline',outlineVariant:'--outline-variant',primary:'--primary',onPrimary:'--on-primary',primaryContainer:'--primary-container',onPrimaryContainer:'--on-primary-container',secondaryContainer:'--secondary-container',onSecondaryContainer:'--on-secondary-container',error:'--error',errorContainer:'--error-container',onErrorContainer:'--on-error-container'};
+  const THEME_VARS = H.THEME_VARS;
   let appliedTheme='';
   function applyAppTheme(colors){
     const valid=colors&&typeof colors==='object'?Object.fromEntries(Object.entries(colors).filter(([key,value])=>THEME_VARS[key]&&/^#[0-9a-f]{6}$/i.test(String(value)))):{};
@@ -284,22 +266,10 @@
     if(event.type===E.BLOCK_DELETE&&actionBlock&&(event.ids||[event.blockId]).includes(actionBlock.id))hideBlockActions();
   }
   function hideBlockActions(){actionBlock=null;const bar=$('blockActions');if(!bar.hidden){bar.hidden=true;bar.replaceChildren();}if(state.errors?.length)status(formatErrorStatus(state.errors[0]),true);}
-  const COLOR_CALLS=['fill','stroke','background','color','ambientMaterial','specularMaterial'];
-  function normalizeHex(hex){
-    let h=String(hex||'').trim();
-    if(!h.startsWith('#'))h='#'+h;
-    if(/^#[0-9a-f]{3}$/i.test(h))h='#'+h.slice(1).split('').map(c=>c+c).join('');
-    return /^#[0-9a-f]{6}$/i.test(h)?h.toLowerCase():'#6c5ce7';
-  }
-  function hexToRgb(hex){
-    const h=normalizeHex(hex);
-    const m=/^#([a-f\d]{2})([a-f\d]{2})([a-f\d]{2})$/i.exec(h);
-    return m?{r:parseInt(m[1],16),g:parseInt(m[2],16),b:parseInt(m[3],16)}:{r:108,g:92,b:231};
-  }
-  function rgbToHex(r,g,b){
-    const clamp=v=>Math.max(0,Math.min(255,Math.round(v)));
-    return '#'+[clamp(r),clamp(g),clamp(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
-  }
+  const COLOR_CALLS = H.COLOR_CALLS;
+  const normalizeHex = H.normalizeHex;
+  const hexToRgb = H.hexToRgb;
+  const rgbToHex = H.rgbToHex;
   function colorSwatchFor(target){
     if(!target)return '#6c5ce7';
     const easyItem=modelFor(target)?.easyItem;
@@ -654,50 +624,12 @@
     $('codeDialogClose').onclick=()=>dialog.close();
     if(dialog.showModal)dialog.showModal();else dialog.open=true;
   }
-  const fieldLabel = key => ({name:['名前','name','名称'],params:['引数','parameters','参数'],value:['値','value','值'],operator:['演算','operator','运算'],kind:['宣言','declaration','声明'],async:['非同期','async','异步'],text:['内容','text','内容'],code:['コード','code','代码']}[key]||[key,key,key])[language==='en'?1:language==='zh'?2:0];
-  const inputLabel = key => ({body:['処理','body','语句'],test:['条件','condition','条件'],consequent:['条件成立','then','成立时'],alternate:['それ以外','else','否则'],expression:['実行','expression','表达式'],callee:['関数','function','函数'],args:['引数','arguments','参数'],left:['左','left','左'],right:['右','right','右'],argument:['値','value','值'],init:['初期値','initial','初始值'],update:['更新','update','更新'],declarations:['変数','variables','变量'],elements:['要素','items','元素'],object:['対象','object','对象'],property:['項目','property','属性'],name:['名前','name','名称']}[key]||[key,key,key])[language==='en'?1:language==='zh'?2:0];
-  function cleanDisplayTitle(raw) {
-    let text = String(raw || '').trim();
-    text = text.replace(/\s+·\s*[A-Za-z0-9_$@.]+$/,'');
-    if (language !== 'en') {
-      text = text.replace(/\s+(?:@[A-Za-z]+|[A-Za-z_$][A-Za-z0-9_$.]*)$/,'');
-      text = text.replace(/（0から数える）$/,'').replace(/ · 索引从 0 开始$/,'');
-    }
-    return text.trim() || String(raw || '');
-  }
-  function simpleCallee(node){return typeof node.calleeName==='string'&&/^[\w$]+(?:\.[\w$]+)*$/.test(node.calleeName);}
-  function caption(node) {
-    if(node.kind==='p5_call'){const entry=C.P5_CALLS[node.calleeName];return entry?cleanDisplayTitle(label(entry.label)):node.calleeName;}
-    if(['call','new'].includes(node.kind)&&simpleCallee(node)){
-      if(node.calleeName?.endsWith('.push'))return words('配列に追加','Append','追加到数组');
-      if(node.calleeName?.endsWith('.pop'))return words('末尾を取り出す','Remove last','取出末尾');
-      return node.kind==='new'?(label(C.NODE_LABELS.new)+' '+node.calleeName):node.calleeName;
-    }
-    if(node.kind==='function'&&node.event){
-      const fnName=fieldsOf(node).name?.value;
-      const ev=C.EVENTS.find(e=>e.name===fnName);
-      return cleanDisplayTitle(ev?label(ev.label):({setup:language==='en'?'Once at start':language==='zh'?'启动时':'最初に一度',draw:language==='en'?'Every frame':language==='zh'?'每一帧':'毎フレーム'}[fnName]||label(C.NODE_LABELS.function)));
-    }
-    if(node.kind==='member'){
-      if(node.computed)return words('配列の要素 [ ]','Array item [ ]','数组元素 [ ]');
-      if(node.raw?.endsWith('.length'))return words('要素数','Length','长度');
-      return label(C.NODE_LABELS.member)||node.kind;
-    }
-    return label(C.NODE_LABELS[node.kind])||node.kind;
-  }
-  function argumentLabel(node,index){
-    const key=C.P5_CALLS[node.calleeName]?.args?.[index]||String(index);
-    return ({
-      width:['幅','width','宽'],height:['高さ','height','高'],diameter:['直径','diameter','直径'],
-      radius:['半径','radius','半径'],color:['色','color','颜色'],text:['文字','text','文本'],
-      angle:['角度','angle','角度'],size:['大きさ','size','大小'],weight:['太さ','weight','宽度'],
-      factor:['倍率','factor','倍数'],minimum:['最小','min','最小'],maximum:['最大','max','最大'],
-      file:['ファイル','file','文件'],
-      x1:['x1','x1','x1'],y1:['y1','y1','y1'],x2:['x2','x2','x2'],y2:['y2','y2','y2'],
-      start:['始点','start','起点'],stop:['終点','stop','终点'],amount:['割合','amount','比例'],
-      value:['値','value','值'],a:['値A','a','值A'],b:['値B','b','值B']
-    }[key]||[key,key,key])[language==='en'?1:language==='zh'?2:0];
-  }
+  const fieldLabel = key => H.fieldLabelFor(key, language);
+  const inputLabel = key => H.inputLabelFor(key, language);
+  const cleanDisplayTitle = raw => H.cleanDisplayTitle(raw, language);
+  const simpleCallee = H.simpleCallee;
+  const caption = node => H.captionFor(node, language, label, C);
+  const argumentLabel = (node, index) => H.argumentLabelFor(node, index, language, C);
   function getGlobalVariables() {
     if(!state.projection?.ok)return [];
     const cached=globalVariablesByProjection.get(state.projection);if(cached)return cached;
@@ -1003,11 +935,11 @@
                 await commitEasyOrphanSource(block,res.source,source,revision);
               }
             }else if(easyItem.easyKind==='color_call'){
-              const op=easyItem.hexLiteralNodeId?{type:'replace',id:easyItem.hexLiteralNodeId,source:JSON.stringify(currentHex.toLowerCase())}:{type:'setColor',id:easyItem.callNodeId,hex:currentHex};
+              const op=easyItem.hexLiteralNodeId?{type:'setField',id:easyItem.hexLiteralNodeId,field:'value',value:currentHex.toLowerCase()}:{type:'setColor',id:easyItem.callNodeId,hex:currentHex};
               await semanticEasyEdit(block,op,source,revision);
             }else{
               const hexCap=(easyItem.capsules||[]).find(c=>c.role==='color_literal');
-              if(hexCap)await semanticEasyEdit(block,{type:'replace',id:hexCap.targetIds[0],source:JSON.stringify(currentHex.toLowerCase())},source,revision);
+              if(hexCap)await semanticEasyEdit(block,{type:'setField',id:hexCap.targetIds[0],field:'value',value:currentHex.toLowerCase()},source,revision);
             }
           }catch(error){await rollback(error.message);}
         }else if(block.getField?.('F_value')){
@@ -1063,8 +995,8 @@
   function swatchDataUrl(hex){
     return 'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22"><rect x="2" y="2" width="18" height="18" rx="9" stroke="#ffffffb3" stroke-width="1.5" fill="'+normalizeHex(hex)+'"/></svg>');
   }
-  function definition(node) {
-    const signature=definitionSignature(node);
+  function definition(node, precomputedSignature) {
+    const signature=precomputedSignature||definitionSignature(node);
     if(types.has(signature))return types.get(signature);
     const type='rin_'+hash(signature);types.set(signature,type);
     Blockly.Blocks[type]={init:function(){
@@ -1617,7 +1549,7 @@
         prev = childBlock;
       }
     }
-    block.render();
+    block.queueRender();
     return block;
   }
   function updateBlock(block,projection,node,bound,assetKind){
@@ -1630,8 +1562,9 @@
   }
   function createBlock(projection,node,bound,idSuffix){
     const assetKind=assetKindFor(projection,node),visual=Object.assign({},node,{assetKind});
-    const block=workspace.newBlock(definition(visual),(bound?'bound_':'orphan_'+idSuffix+'_')+node.id);
-    block.rinDefinitionSignature=definitionSignature(visual);updateBlock(block,projection,node,bound,assetKind);block.initSvg();return block;
+    const signature=definitionSignature(visual);
+    const block=workspace.newBlock(definition(visual,signature),(bound?'bound_':'orphan_'+idSuffix+'_')+node.id);
+    block.rinDefinitionSignature=signature;updateBlock(block,projection,node,bound,assetKind);block.initSvg();return block;
   }
   function visualInputs(node){
     return Object.entries(node.inputs||{}).filter(([key])=>!((node.kind==='p5_call'||['call','new'].includes(node.kind)&&simpleCallee(node))&&key==='callee'));
@@ -1646,7 +1579,7 @@
       }else if(Array.isArray(value)){value.forEach((childId,index)=>{const connection=block.getInput('I_'+key+'_'+index)?.connection;if(!childId||!connection)return;const child=createTree(projection,childId,bound,idSuffix);if(child?.outputConnection)connection.connect(child.outputConnection);});}
       else if(value){const connection=block.getInput('I_'+key)?.connection;if(connection){const child=createTree(projection,value,bound,idSuffix);if(child?.outputConnection)connection.connect(child.outputConnection);}}
     }
-    block.render();return block;
+    block.queueRender();return block;
   }
   function presentationEnvironment(){return JSON.stringify([language,state.p5Version,state.soundEnabled,state.assets,state.sourceType,!!state.easyMode]);}
   function pruneDefinitions(){
@@ -1753,6 +1686,7 @@
             prev=block;
           }
           if(first){
+            Blockly.renderManagement.triggerQueuedRenders();
             const savedPos=meta.positions?.[root.key];
             const x=Number.isFinite(savedPos?.x)?savedPos.x:24;
             const y=Number.isFinite(savedPos?.y)?savedPos.y:cursorY;
@@ -1762,8 +1696,12 @@
           }
         }
         for(let i=0;i<orphanTrees.length;i++){
-          const {orphan,projection:p}=orphanTrees[i];
-          const orphanGraph=E.buildEasyGraph(p,{language});
+          const {orphan,projection:p,ids}=orphanTrees[i];
+          if(orphan.expression){
+            state.unrenderedOrphans.push(orphan);
+            continue;
+          }
+          const orphanGraph=E.buildEasyGraph(p,{language,rootIds:ids});
           let previousOrphan=null,first=null;
           for(const item of orphanGraph.topItems){
             const itemForOrphan=Object.assign({},item,{isTopContainer:false});
@@ -1785,6 +1723,7 @@
         for(let i=0;i<orphanTrees.length;i++){const {orphan,projection:p,ids}=orphanTrees[i];let previousOrphan=null,first=null;for(const id of ids){const block=createTree(p,id,false,orphan.id||String(i));if(!first)first=block;if(previousOrphan?.nextConnection&&block.previousConnection)previousOrphan.nextConnection.connect(block.previousConnection);previousOrphan=block;}if(first){first.rinOrphanId=orphan.id||'o'+i;first.moveBy(Number.isFinite(orphan.x)?orphan.x:600,Number.isFinite(orphan.y)?orphan.y:60+i*120);}}
       }
       for(const id of Array.isArray(meta.collapsed)?meta.collapsed:[])workspace.getBlockById(id)?.setCollapsed(true);
+      Blockly.renderManagement.triggerQueuedRenders();
       workspace.setTheme(theme());presentation?.decorateParts();applyReadOnly();workspace.clearUndo();
       if(state.view){workspace.setScale(state.view.scale);workspace.scroll(state.view.x,state.view.y);}
       Blockly.svgResize(workspace);
@@ -1977,15 +1916,30 @@
         const liveSources=[];
         for(const c of children)liveSources.push(await serialize(c,seen));
         const origSources=(bodyDesc.children||[]).map(c=>(baseProj.source||'').slice(c.start,c.end));
-        if(JSON.stringify(liveSources)!==JSON.stringify(origSources)&&bodyDesc.parentId){
+        if(JSON.stringify(liveSources)!==JSON.stringify(origSources)&&bodyDesc.input){
           const oldChildStmtIds=(bodyDesc.children||[]).flatMap(c=>c.statementNodeIds);
           if(oldChildStmtIds.length)ops.push({type:'delete',ids:oldChildStmtIds});
-          if(liveSources.length)ops.push({type:'insert',parentId:bodyDesc.parentId,input:bodyDesc.input,index:bodyDesc.headSkip||0,source:liveSources.join('\n')});
+          if(liveSources.length){
+            let insertIndex=bodyDesc.headSkip||0;
+            if(bodyDesc.afterNodeId){
+              const listIds=bodyDesc.parentId==null?(baseProj.rootIds||[]):(projectionNode(baseProj,bodyDesc.parentId)?.inputs?.[bodyDesc.input]||[]);
+              const removedSet=new Set(oldChildStmtIds);
+              const rawIdx=listIds.indexOf(bodyDesc.afterNodeId);
+              if(rawIdx>=0)insertIndex=listIds.slice(0,rawIdx+1).filter(sid=>!removedSet.has(sid)).length;
+            }
+            ops.push({type:'insert',parentId:bodyDesc.parentId??null,input:bodyDesc.input,index:insertIndex,source:liveSources.join('\n')});
+          }
         }
       }
       if(!ops.length)return (baseProj.source||'').slice(easyItem.start,easyItem.end);
       const patched=await ask('proposePatch',{projection:baseProj,operations:ops});
       if(!patched.ok)throw new Error(authoringError(patched));
+      const baseSource=baseProj.source||'';
+      const prefix=baseSource.slice(0,easyItem.start);
+      const suffix=baseSource.slice(easyItem.end);
+      if(patched.source.startsWith(prefix)&&patched.source.endsWith(suffix)&&patched.source.length>=prefix.length+suffix.length){
+        return patched.source.slice(prefix.length,patched.source.length-suffix.length);
+      }
       return patched.source;
     }
     const overrides={fields:{},inputs:{}};
@@ -2006,10 +1960,13 @@
     for(const top of workspace.getTopBlocks(false)){
       if(top===rootBlock)continue;
       const model=modelFor(top);if(!model)continue;
-      if(state.easyMode&&top.rinTopRoot&&model.bound){
-        const xy=top.getRelativeToSurfaceXY();
-        if(top.rinRootKey)nextPositions[top.rinRootKey]={x:xy.x,y:xy.y};
-        continue;
+      if(state.easyMode){
+        const topRoot=chain(top).find(b=>b.rinTopRoot&&modelFor(b)?.bound);
+        if(topRoot){
+          const xy=top.getRelativeToSurfaceXY();
+          if(topRoot.rinRootKey)nextPositions[topRoot.rinRootKey]={x:xy.x,y:xy.y};
+          continue;
+        }
       }
       if(model.bound&&!allowSourceDetach)throw new Error(tr('busy'));
       const sources=[];for(const block of chain(top))sources.push(await serialize(block));
@@ -2038,8 +1995,11 @@
     while(first.getPreviousBlock()?.nextConnection?.targetBlock()===first)first=first.getPreviousBlock();
     const parent=first.getParent();
     if(!parent){
-      if(first.rinTopRoot&&first!==block&&modelFor(first)?.bound){
-        return {kind:'root_stack',parent:null,first,slotChain:chain(first)};
+      const slotChain=chain(first);
+      const topRoot=slotChain.find(b=>b!==block&&b.rinTopRoot&&modelFor(b)?.bound)
+        ||slotChain.find(b=>b.rinTopRoot&&modelFor(b)?.bound);
+      if(topRoot&&!(first===topRoot&&block===topRoot)){
+        return {kind:'root_stack',parent:null,first,topRoot,slotChain};
       }
       return null;
     }
@@ -2064,6 +2024,7 @@
     for(const top of workspace.getTopBlocks(false)){
       const m=modelFor(top);
       if(m?.bound&&!top.rinTopRoot&&!moved.has(top.id))moved.set(top.id,{blockId:top.id});
+      else if(m&&!m.bound&&!moved.has(top.id)&&chain(top).some(b=>b.rinTopRoot&&modelFor(b)?.bound))moved.set(top.id,{blockId:top.id});
     }
     for(const event of fieldEvents.values()){
       const block=workspace.getBlockById(event.blockId),model=modelFor(block),easyItem=model?.easyItem;
@@ -2110,6 +2071,7 @@
         // Ignore existing bound tail displaced underneath a newly connected orphan stack
         const prevBlk=block.getPreviousBlock();
         if(prevBlk&&prevBlk.nextConnection?.targetBlock()===block&&modelFor(prevBlk)?.bound===false)continue;
+        if(slot.kind==='root_stack'&&block===slot.topRoot)continue;
 
         if(slot.kind==='container'&&!modelFor(slot.parent)?.bound){
           // Dragged a bound block into a detached container -> delete from source, metadata saves combined orphan
@@ -2120,7 +2082,11 @@
           continue;
         }
 
-        const stackBlocks=chain(block).filter(b=>modelFor(b)?.bound);
+        const stackBlocks=[];
+        for(const b of chain(block)){
+          if(slot.kind==='root_stack'&&b===slot.topRoot)break;
+          if(modelFor(b)?.bound)stackBlocks.push(b);
+        }
         for(const b of stackBlocks)handledBlocks.add(b.id);
         const movedStmtIds=stackBlocks.flatMap(b=>modelFor(b).easyItem.statementNodeIds);
         const movedSet=new Set(movedStmtIds);
@@ -2141,10 +2107,17 @@
         if(precedingBound.length>0){
           const anchorId=modelFor(precedingBound[precedingBound.length-1]).easyItem.statementNodeIds.slice(-1)[0];
           const rawIdx=listIds.indexOf(anchorId);
-          intermediateIndex=rawIdx>=0?listIds.slice(0,rawIdx+1).filter(sid=>!movedSet.has(sid)).length:headSkip;
+          intermediateIndex=rawIdx>=0?listIds.slice(0,rawIdx+1).filter(sid=>!movedSet.has(sid)&&!deletedStmtSet.has(sid)).length:headSkip;
         }else if(afterNodeId){
           const rawIdx=listIds.indexOf(afterNodeId);
-          intermediateIndex=rawIdx>=0?listIds.slice(0,rawIdx+1).filter(sid=>!movedSet.has(sid)).length:0;
+          intermediateIndex=rawIdx>=0?listIds.slice(0,rawIdx+1).filter(sid=>!movedSet.has(sid)&&!deletedStmtSet.has(sid)).length:0;
+        }else if(slot.kind==='root_stack'){
+          const followingBound=slot.slotChain.slice(posInSlot+1).find(b=>modelFor(b)?.bound&&!stackBlocks.includes(b));
+          if(followingBound){
+            const anchorFirstId=modelFor(followingBound).easyItem.statementNodeIds[0];
+            const rawIdx=listIds.indexOf(anchorFirstId);
+            intermediateIndex=rawIdx>=0?listIds.slice(0,rawIdx).filter(sid=>!movedSet.has(sid)&&!deletedStmtSet.has(sid)).length:headSkip;
+          }
         }
         operations.push({type:'move',ids:movedStmtIds,parentId:destParentId,input:destInput,index:intermediateIndex});
       }else if(slot){
@@ -2179,7 +2152,12 @@
         }else{
           const posInSlot=slot.slotChain.indexOf(block);
           const precedingBound=slot.slotChain.slice(0,posInSlot).filter(b=>modelFor(b)?.bound);
-          insertIdx=precedingBound.length>0?listIds.indexOf(modelFor(precedingBound[precedingBound.length-1]).easyItem.statementNodeIds.slice(-1)[0])+1:0;
+          if(precedingBound.length>0){
+            insertIdx=listIds.indexOf(modelFor(precedingBound[precedingBound.length-1]).easyItem.statementNodeIds.slice(-1)[0])+1;
+          }else{
+            const followingBound=slot.slotChain.slice(posInSlot+1).find(b=>modelFor(b)?.bound);
+            insertIdx=followingBound?listIds.indexOf(modelFor(followingBound).easyItem.statementNodeIds[0]):0;
+          }
         }
         operations.push({type:'insert',parentId:destParentId,input:destInput,index:Math.max(0,insertIdx),source:sources.join('\n')});
       }
@@ -2699,13 +2677,19 @@
         const onUp=upEv=>{
           if(upEv.pointerId!==dragInfo?.id)return;
           removeEventListener('pointerup',onUp,true);
-          removeEventListener('pointercancel',onUp,true);
+          removeEventListener('pointercancel',onCancel,true);
           const dropPt={clientX:upEv.clientX,clientY:upEv.clientY};
           dragInfo=null;
           void insertEasyTemplate(template,dropPt);
         };
+        const onCancel=cancelEv=>{
+          if(cancelEv.pointerId!==dragInfo?.id)return;
+          removeEventListener('pointerup',onUp,true);
+          removeEventListener('pointercancel',onCancel,true);
+          dragInfo=null;
+        };
         addEventListener('pointerup',onUp,true);
-        addEventListener('pointercancel',onUp,true);
+        addEventListener('pointercancel',onCancel,true);
       }
     });
     button.addEventListener('pointerup',()=>{if(dragInfo&&!dragInfo.dragged)dragInfo=null;});
@@ -2975,7 +2959,7 @@
             const insRes=await ask('proposePatch',{projection:planRes.projection,operations:{type:'insert',parentId:drawAfter.id,input:'body',index:(drawAfter.inputs?.body||[]).length,source:template.source}});
             if(insRes.ok){
               const combined=await ask('proposePatch',{projection:state.projection,operations:{type:'insert',parentId:null,input:'root',index:state.projection.rootIds.length,source:'function draw() {\n  '+template.source.trim().replace(/\n/g,'\n  ')+'\n}\n'}});
-              if(combined.ok){await submit(combined.patches,await snapshotMetadata(),editSource,editRevision);return;}
+              if(combined.ok){if(!ensureDocument(editSource,editRevision))return;await submit(combined.patches,await snapshotMetadata(),editSource,editRevision);return;}
             }
           }
         }
@@ -3055,7 +3039,7 @@
     quiet(()=>{
       let previous=null,first=null;const suffix='d'+Date.now().toString(36);
       if(state.easyMode&&E){
-        const orphanGraph=E.buildEasyGraph(parsed.projection,{language});
+        const orphanGraph=E.buildEasyGraph(parsed.projection,{language,rootIds:parsed.ids});
         for(const item of orphanGraph.topItems){
           const copy=createEasyTree(parsed.projection,Object.assign({},item,{isTopContainer:false}),false,suffix);
           if(!first)first=copy;

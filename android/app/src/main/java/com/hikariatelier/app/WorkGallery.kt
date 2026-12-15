@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -202,7 +204,9 @@ internal class WorkGalleryState internal constructor(
     selectingState: MutableState<Boolean>,
     selectedIdsState: MutableState<Set<String>>,
     selectedFolderState: MutableState<String?> = mutableStateOf(null),
-    sidePanelExpandedState: MutableState<Boolean> = mutableStateOf(true)
+    sidePanelExpandedState: MutableState<Boolean> = mutableStateOf(true),
+    searchAllFoldersState: MutableState<Boolean> = mutableStateOf(false),
+    showManageAllTagsDialogState: MutableState<Boolean> = mutableStateOf(false)
 ) {
     var gridState by gridState
         private set
@@ -214,7 +218,7 @@ internal class WorkGalleryState internal constructor(
     var selectedFolder by selectedFolderState
         private set
     var sidePanelExpanded by sidePanelExpandedState
-    var searchAllFolders by mutableStateOf(false)
+    var searchAllFolders by searchAllFoldersState
     fun inFolder(work: Work): Boolean = if (selectedFolder == SAMPLE_FOLDER) work.isSample
         else !work.isSample && (selectedFolder == null || work.folderName == selectedFolder)
     fun matchesScope(work: Work): Boolean =
@@ -249,7 +253,7 @@ internal class WorkGalleryState internal constructor(
 
     var sorting by mutableStateOf(false)
     var cardMenuWorkId by mutableStateOf<String?>(null)
-    var showManageAllTagsDialog by mutableStateOf(false)
+    var showManageAllTagsDialog by showManageAllTagsDialogState
 
     fun closeSearch() {
         searching = false
@@ -268,9 +272,12 @@ internal fun rememberWorkGalleryState(): WorkGalleryState {
     val selectedIds = rememberSaveable { mutableStateOf<Set<String>>(emptySet()) }
     val selectedFolder = rememberSaveable { mutableStateOf<String?>(null) }
     val sidePanelExpanded = rememberSaveable { mutableStateOf(true) }
+    val searchAllFolders = rememberSaveable { mutableStateOf(false) }
+    val showManageAllTagsDialog = rememberSaveable { mutableStateOf(false) }
     return remember {
         WorkGalleryState(
-            searching, query, selectedTag, grid, selecting, selectedIds, selectedFolder, sidePanelExpanded
+            searching, query, selectedTag, grid, selecting, selectedIds, selectedFolder,
+            sidePanelExpanded, searchAllFolders, showManageAllTagsDialog
         )
     }
 }
@@ -744,7 +751,12 @@ private fun WorkGalleryContent(
     }
 
     @Composable
-    fun BoxWithConstraintsScope.GalleryGrid() {
+    fun BoxWithConstraintsScope.GalleryGrid(
+        topPadding: Dp = if (landscape) 8.dp else 16.dp,
+        bottomPadding: Dp = if (landscape) 16.dp else 88.dp,
+        startInset: Dp = 0.dp,
+        endInset: Dp = 0.dp
+    ) {
         val isLandscapeSampleView = landscape && state.selectedFolder == SAMPLE_FOLDER
         val columnCount = when {
             isLandscapeSampleView -> landscapeSampleColumnCount(maxWidth.value, configuration.fontScale)
@@ -795,36 +807,54 @@ private fun WorkGalleryContent(
         } else 0.dp
         val thumbShape = UNIT_CARD_SHAPE
         if (visibleWorks.isEmpty()) {
-            Column(
-                modifier = Modifier.align(Alignment.Center).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(24.dp)
+                    .widthIn(max = 320.dp),
+                shape = UNIT_SHAPE,
+                color = colors.surfaceContainerLow,
+                border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant.copy(alpha = 0.7f))
             ) {
-                Icon(
-                    painterResource(if (state.searching) R.drawable.ic_search else R.drawable.ic_folder_code),
-                    null,
-                    Modifier.size(28.dp),
-                    tint = colors.outline.copy(alpha = 0.75f)
-                )
-                Text(
-                    text("一致する作品がありません"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurfaceVariant
-                )
-                if (state.searching && state.query.isNotBlank()) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
-                            onClick = { state.query = "" },
-                            shape = UNIT_CONTROL_SHAPE
-                        ) {
-                            Text(text("検索をクリア"))
-                        }
-                        if (!state.searchAllFolders && state.selectedFolder != null) {
-                            OutlinedButton(
-                                onClick = { state.searchAllFolders = true },
+                Column(
+                    modifier = Modifier.padding(horizontal = 24.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(UNIT_CONTROL_SHAPE)
+                            .background(colors.primary.copy(alpha = 0.1f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painterResource(if (state.searching) R.drawable.ic_search else R.drawable.ic_folder_code),
+                            null,
+                            Modifier.size(22.dp),
+                            tint = colors.primary
+                        )
+                    }
+                    Text(
+                        text("一致する作品がありません"),
+                        style = MaterialTheme.typography.titleSmall,
+                        color = colors.onSurface
+                    )
+                    if (state.searching && state.query.isNotBlank()) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(
+                                onClick = { state.query = "" },
                                 shape = UNIT_CONTROL_SHAPE
                             ) {
-                                Text(text("すべての作品から検索"))
+                                Text(text("検索をクリア"))
+                            }
+                            if (!state.searchAllFolders && state.selectedFolder != null) {
+                                OutlinedButton(
+                                    onClick = { state.searchAllFolders = true },
+                                    shape = UNIT_CONTROL_SHAPE
+                                ) {
+                                    Text(text("すべての作品から検索"))
+                                }
                             }
                         }
                     }
@@ -837,10 +867,10 @@ private fun WorkGalleryContent(
                 state = gridState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(
-                    start = horizontalPadding,
-                    end = horizontalPadding,
-                    top = if (landscape) 8.dp else 16.dp,
-                    bottom = if (landscape) 16.dp else 88.dp
+                    start = horizontalPadding + startInset,
+                    end = horizontalPadding + endInset,
+                    top = topPadding,
+                    bottom = bottomPadding
                 ),
                 horizontalArrangement = Arrangement.spacedBy(itemGap),
                 verticalArrangement = Arrangement.spacedBy(if (isLandscapeSampleView) 12.dp else if (landscape) 16.dp else 20.dp)
@@ -913,7 +943,7 @@ private fun WorkGalleryContent(
                                     DropdownMenuItem(text = { Text(text("複製")) },
                                         leadingIcon = { Icon(painterResource(R.drawable.ic_duplicate), null, Modifier.size(18.dp)) },
                                         onClick = { state.cardMenuWorkId = null; onDuplicate(work) })
-                                    DropdownMenuItem(text = { Text(text("削除")) }, enabled = works.size > 1,
+                                    DropdownMenuItem(text = { Text(text("削除")) }, enabled = works.count { !it.isSample } > 1,
                                         leadingIcon = { Icon(painterResource(R.drawable.ic_delete), null, Modifier.size(18.dp)) },
                                         onClick = { finishSearchInput(); state.cardMenuWorkId = null; onDelete(work) })
                                     HorizontalDivider()
@@ -978,16 +1008,27 @@ private fun WorkGalleryContent(
                     if (isLandscapeSampleView) {
                         val cardShape = RoundedCornerShape(14.dp)
                         val innerThumbShape = RoundedCornerShape(10.dp)
+                        val cardBorderColor by animateColorAsState(
+                            targetValue = if (isSelected) colors.primary else colors.outlineVariant.copy(alpha = 0.75f),
+                            animationSpec = tween(ATELIER_EXIT_MS),
+                            label = "sampleCardBorder"
+                        )
+                        val (pressModifier, pressScale) = rememberAtelierPressScale(enabled = !busy)
                         Row(
                             modifier = Modifier
-                                .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                                .animateItem(placementSpec = atelierSpring())
+                                .then(pressModifier)
+                                .graphicsLayer {
+                                    scaleX = pressScale
+                                    scaleY = pressScale
+                                }
                                 .fillMaxWidth()
                                 .heightIn(min = uniformSampleCardHeight)
                                 .clip(cardShape)
                                 .background(colors.surface)
                                 .border(
                                     width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) colors.primary else colors.outlineVariant.copy(alpha = 0.75f),
+                                    color = cardBorderColor,
                                     shape = cardShape
                                 )
                                 .combinedClickable(
@@ -1009,12 +1050,14 @@ private fun WorkGalleryContent(
                                         alpha = if (suppressMorphThumbnail && work.id == morphWorkId) 0f else 1f
                                     }
                                     .onGloballyPositioned { coordinates ->
-                                        val visible = gridState.layoutInfo.visibleItemsInfo.any { it.key == work.id }
-                                        val bounds = coordinates.boundsInRoot()
-                                        val fullyVisible = bounds.width >= coordinates.size.width - 1f &&
-                                            bounds.height >= coordinates.size.height - 1f
-                                        thumbnailBounds = bounds.takeIf { visible && fullyVisible && it.usableGalleryBounds() }
-                                        if (work.id == morphWorkId) currentBoundsCallback(thumbnailBounds)
+                                        if (pressScale >= 0.999f) {
+                                            val visible = gridState.layoutInfo.visibleItemsInfo.any { it.key == work.id }
+                                            val bounds = coordinates.boundsInRoot()
+                                            val fullyVisible = bounds.width >= coordinates.size.width - 1f &&
+                                                bounds.height >= coordinates.size.height - 1f
+                                            thumbnailBounds = bounds.takeIf { visible && fullyVisible && it.usableGalleryBounds() }
+                                            if (work.id == morphWorkId) currentBoundsCallback(thumbnailBounds)
+                                        }
                                     }
                                     .clip(innerThumbShape)
                                     .background(colors.background)
@@ -1083,9 +1126,21 @@ private fun WorkGalleryContent(
                                 }
                             }
                         }
-                    } else Column(
+                    } else {
+                        val cardBorderColor by animateColorAsState(
+                            targetValue = if (isSelected) colors.primary else colors.outlineVariant.copy(alpha = 0.75f),
+                            animationSpec = tween(ATELIER_EXIT_MS),
+                            label = "workCardBorder"
+                        )
+                        val (pressModifier, pressScale) = rememberAtelierPressScale(enabled = !busy)
+                        Column(
                         Modifier
-                            .animateItem(fadeInSpec = null, fadeOutSpec = null)
+                            .animateItem(placementSpec = atelierSpring())
+                            .then(pressModifier)
+                            .graphicsLayer {
+                                scaleX = pressScale
+                                scaleY = pressScale
+                            }
                             .clip(thumbShape)
                             .combinedClickable(
                                 onClick = {
@@ -1109,19 +1164,21 @@ private fun WorkGalleryContent(
                                     alpha = if (suppressMorphThumbnail && work.id == morphWorkId) 0f else 1f
                                 }
                                 .onGloballyPositioned { coordinates ->
-                                    val visible = gridState.layoutInfo.visibleItemsInfo.any { it.key == work.id }
-                                    val bounds = coordinates.boundsInRoot()
-                                    // A clipped card is a fade destination, not a smaller morph destination.
-                                    val fullyVisible = bounds.width >= coordinates.size.width - 1f &&
-                                        bounds.height >= coordinates.size.height - 1f
-                                    thumbnailBounds = bounds.takeIf { visible && fullyVisible && it.usableGalleryBounds() }
-                                    if (work.id == morphWorkId) currentBoundsCallback(thumbnailBounds)
+                                    if (pressScale >= 0.999f) {
+                                        val visible = gridState.layoutInfo.visibleItemsInfo.any { it.key == work.id }
+                                        val bounds = coordinates.boundsInRoot()
+                                        // A clipped card is a fade destination, not a smaller morph destination.
+                                        val fullyVisible = bounds.width >= coordinates.size.width - 1f &&
+                                            bounds.height >= coordinates.size.height - 1f
+                                        thumbnailBounds = bounds.takeIf { visible && fullyVisible && it.usableGalleryBounds() }
+                                        if (work.id == morphWorkId) currentBoundsCallback(thumbnailBounds)
+                                    }
                                 }
                                 .clip(thumbShape)
                                 .background(colors.surface)
                                 .border(
                                     width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) colors.primary else colors.outlineVariant.copy(alpha = 0.75f),
+                                    color = cardBorderColor,
                                     shape = thumbShape
                                 ),
                             contentAlignment = Alignment.Center
@@ -1314,12 +1371,23 @@ private fun WorkGalleryContent(
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
+                    }
                 }
             }
         }
-        if (!state.selecting && !landscape) Surface(onClick = onAdd, modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).size(48.dp),
-            shape = UNIT_CARD_SHAPE, color = colors.onSurface, contentColor = colors.surface,
-            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant)) {
+        if (!state.selecting && !landscape) Surface(
+            onClick = onAdd,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 16.dp + endInset, bottom = 16.dp + bottomPadding - 88.dp)
+                .size(48.dp)
+                .atelierPressScale(),
+            shape = UNIT_CARD_SHAPE,
+            color = colors.onSurface,
+            contentColor = colors.surface,
+            border = BorderStroke(UNIT_BORDER_WIDTH, colors.outlineVariant),
+            shadowElevation = 4.dp
+        ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(painterResource(R.drawable.ic_add), text("作品を追加"), Modifier.size(24.dp))
             }
@@ -1368,11 +1436,12 @@ private fun WorkGalleryContent(
         }
     }
 
+    val overlayInsets = LocalGalleryOverlayInsets.current
     if (landscape) {
         Row(
             modifier = modifier
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(start = overlayInsets.startInset + 10.dp, end = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (!keyboardVisible) {
@@ -1389,152 +1458,201 @@ private fun WorkGalleryContent(
                     onReorderTabs = onReorderTabs,
                     onManageFolders = onManageFolders,
                     onManageTags = { state.showManageAllTagsDialog = true },
-                    onAdd = onAdd
+                    onAdd = onAdd,
+                    modifier = Modifier.padding(top = overlayInsets.topInset + 10.dp, bottom = overlayInsets.bottomInset + 10.dp)
                 )
             }
-            Column(Modifier.weight(1f).fillMaxHeight()) {
-                landscapeHeader?.invoke(visibleWorks.size)
-                GallerySearchScopeStrip(Modifier.padding(top = 6.dp, bottom = 2.dp))
-                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    GalleryGrid()
+            AtelierProgressiveBlurBox(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                backdropColor = colors.background,
+                blurFadeExtension = 20.dp,
+                minBlurHeight = overlayInsets.topInset,
+                topOverlay = {
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = overlayInsets.topInset + 10.dp, end = overlayInsets.endInset)
+                    ) {
+                        landscapeHeader?.invoke(visibleWorks.size)
+                        GallerySearchScopeStrip(Modifier.padding(top = 6.dp, bottom = 2.dp))
+                    }
+                }
+            ) { topOverlayHeight ->
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    GalleryGrid(
+                        topPadding = topOverlayHeight + 6.dp,
+                        bottomPadding = overlayInsets.bottomInset + 16.dp,
+                        endInset = overlayInsets.endInset
+                    )
                 }
             }
         }
-    } else Column(modifier) {
+    } else {
         val haptic = LocalHapticFeedback.current
         var currentTabs by remember(effectiveTabs) { mutableStateOf(effectiveTabs) }
         var draggingTab by remember { mutableStateOf<String?>(null) }
         var dragOffset by remember { mutableFloatStateOf(0f) }
 
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            fun choose(folder: String?) { finishSearchInput(); state.changeFolder(folder) }
-            FilterChip(
-                selected = state.selectedFolder == null,
-                enabled = !busy,
-                onClick = { choose(null) },
-                label = { Text(text("自分の作品")) },
-                shape = UNIT_CONTROL_SHAPE,
-                colors = unitFilterChipColors(colors),
-                border = unitFilterChipBorder(state.selectedFolder == null, !busy, colors)
-            )
+        AtelierProgressiveBlurBox(
+            modifier = modifier.fillMaxSize(),
+            backdropColor = colors.background,
+            blurFadeExtension = 24.dp,
+            minBlurHeight = overlayInsets.topInset + overlayInsets.workBarHeight,
+            topOverlay = {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            top = overlayInsets.topInset + overlayInsets.workBarHeight,
+                            start = overlayInsets.startInset,
+                            end = overlayInsets.endInset
+                        )
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp).horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        fun choose(folder: String?) { finishSearchInput(); state.changeFolder(folder) }
+                        FilterChip(
+                            selected = state.selectedFolder == null,
+                            enabled = !busy,
+                            onClick = { choose(null) },
+                            label = { Text(text("自分の作品")) },
+                            shape = UNIT_CONTROL_SHAPE,
+                            colors = unitFilterChipColors(colors),
+                            border = unitFilterChipBorder(state.selectedFolder == null, !busy, colors)
+                        )
 
-            currentTabs.forEach { tab ->
-                val isDragging = draggingTab == tab
-                val chipModifier = Modifier
-                    .graphicsLayer {
-                        if (isDragging) {
-                            translationX = dragOffset
-                            scaleX = 1.08f
-                            scaleY = 1.08f
-                            shadowElevation = 8f
-                        }
-                    }
-                    .zIndex(if (isDragging) 1f else 0f)
-                    .pointerInput(tab, currentTabs, busy) {
-                        if (!busy) {
-                            detectDragGesturesAfterLongPress(
-                                onDragStart = {
-                                    draggingTab = tab
-                                    dragOffset = 0f
-                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    dragOffset += dragAmount.x
-                                    val threshold = with(density) { 54.dp.toPx() }
-                                    val currentIndex = currentTabs.indexOf(tab)
-                                    if (currentIndex != -1) {
-                                        if (dragOffset > threshold && currentIndex < currentTabs.lastIndex) {
-                                            val next = currentTabs.toMutableList()
-                                            Collections.swap(next, currentIndex, currentIndex + 1)
-                                            currentTabs = next
-                                            dragOffset -= threshold
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        } else if (dragOffset < -threshold && currentIndex > 0) {
-                                            val next = currentTabs.toMutableList()
-                                            Collections.swap(next, currentIndex, currentIndex - 1)
-                                            currentTabs = next
-                                            dragOffset += threshold
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        }
-                                    }
-                                },
-                                onDragEnd = {
-                                    draggingTab = null
-                                    dragOffset = 0f
-                                    if (currentTabs != effectiveTabs) {
-                                        onReorderTabs(currentTabs)
-                                    }
-                                },
-                                onDragCancel = {
-                                    draggingTab = null
-                                    dragOffset = 0f
-                                    if (currentTabs != effectiveTabs) {
-                                        onReorderTabs(currentTabs)
+                        currentTabs.forEach { tab ->
+                            val isDragging = draggingTab == tab
+                            val latestTabs by rememberUpdatedState(currentTabs)
+                            val chipModifier = Modifier
+                                .graphicsLayer {
+                                    if (isDragging) {
+                                        translationX = dragOffset
+                                        scaleX = 1.08f
+                                        scaleY = 1.08f
+                                        shadowElevation = 8f
                                     }
                                 }
+                                .zIndex(if (isDragging) 1f else 0f)
+                                .pointerInput(tab, busy) {
+                                    if (!busy) {
+                                        detectDragGesturesAfterLongPress(
+                                            onDragStart = {
+                                                draggingTab = tab
+                                                dragOffset = 0f
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            },
+                                            onDrag = { change, dragAmount ->
+                                                change.consume()
+                                                dragOffset += dragAmount.x
+                                                val threshold = with(density) { 54.dp.toPx() }
+                                                val tabsSnapshot = latestTabs
+                                                val currentIndex = tabsSnapshot.indexOf(tab)
+                                                if (currentIndex != -1) {
+                                                    if (dragOffset > threshold && currentIndex < tabsSnapshot.lastIndex) {
+                                                        val next = tabsSnapshot.toMutableList()
+                                                        Collections.swap(next, currentIndex, currentIndex + 1)
+                                                        currentTabs = next
+                                                        dragOffset -= threshold
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    } else if (dragOffset < -threshold && currentIndex > 0) {
+                                                        val next = tabsSnapshot.toMutableList()
+                                                        Collections.swap(next, currentIndex, currentIndex - 1)
+                                                        currentTabs = next
+                                                        dragOffset += threshold
+                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    }
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                draggingTab = null
+                                                dragOffset = 0f
+                                                val finalTabs = latestTabs
+                                                if (finalTabs != effectiveTabs) {
+                                                    onReorderTabs(finalTabs)
+                                                }
+                                            },
+                                            onDragCancel = {
+                                                draggingTab = null
+                                                dragOffset = 0f
+                                                val finalTabs = latestTabs
+                                                if (finalTabs != effectiveTabs) {
+                                                    onReorderTabs(finalTabs)
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
+
+                            val labelText = when (tab) {
+                                SAMPLE_FOLDER -> text("サンプル・閲覧専用")
+                                "" -> text("未分類")
+                                else -> tab
+                            }
+                            FilterChip(
+                                selected = state.selectedFolder == tab,
+                                enabled = !busy,
+                                onClick = { choose(tab) },
+                                label = { Text(labelText) },
+                                shape = UNIT_CONTROL_SHAPE,
+                                colors = unitFilterChipColors(colors),
+                                border = unitFilterChipBorder(state.selectedFolder == tab, !busy, colors),
+                                modifier = chipModifier
                             )
                         }
+
+                        IconButton(onClick = onManageFolders, enabled = !busy, shape = UNIT_CONTROL_SHAPE) {
+                            Icon(painterResource(R.drawable.ic_folder_code), text("フォルダー管理"), Modifier.size(20.dp))
+                        }
                     }
-
-                val labelText = when (tab) {
-                    SAMPLE_FOLDER -> text("サンプル・閲覧専用")
-                    "" -> text("未分類")
-                    else -> tab
-                }
-                FilterChip(
-                    selected = state.selectedFolder == tab,
-                    enabled = !busy,
-                    onClick = { choose(tab) },
-                    label = { Text(labelText) },
-                    shape = UNIT_CONTROL_SHAPE,
-                    colors = unitFilterChipColors(colors),
-                    border = unitFilterChipBorder(state.selectedFolder == tab, !busy, colors),
-                    modifier = chipModifier
-                )
-            }
-
-            IconButton(onClick = onManageFolders, enabled = !busy, shape = UNIT_CONTROL_SHAPE) {
-                Icon(painterResource(R.drawable.ic_folder_code), text("フォルダー管理"), Modifier.size(20.dp))
-            }
-        }
-        if (state.searching) {
-            WorkGallerySearch(state, text, interactive,
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-            GallerySearchScopeStrip(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
-        }
-        if (allTags.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FilterChip(
-                    selected = state.selectedTag == null,
-                    onClick = { state.selectedTag = null },
-                    label = { Text(text("すべて"), fontSize = 12.sp) },
-                    shape = UNIT_CONTROL_SHAPE,
-                    colors = unitFilterChipColors(colors),
-                    border = unitFilterChipBorder(state.selectedTag == null, true, colors)
-                )
-                allTags.forEach { tag ->
-                    FilterChip(
-                        selected = state.selectedTag == tag,
-                        onClick = { state.selectedTag = if (state.selectedTag == tag) null else tag },
-                        label = { Text("#$tag", fontSize = 12.sp) },
-                        shape = UNIT_CONTROL_SHAPE,
-                        colors = unitFilterChipColors(colors),
-                        border = unitFilterChipBorder(state.selectedTag == tag, true, colors)
-                    )
+                    if (state.searching) {
+                        WorkGallerySearch(state, text, interactive,
+                            Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+                        GallerySearchScopeStrip(Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                    }
+                    if (allTags.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = state.selectedTag == null,
+                                onClick = { state.selectedTag = null },
+                                label = { Text(text("すべて"), fontSize = 12.sp) },
+                                shape = UNIT_CONTROL_SHAPE,
+                                colors = unitFilterChipColors(colors),
+                                border = unitFilterChipBorder(state.selectedTag == null, true, colors)
+                            )
+                            allTags.forEach { tag ->
+                                FilterChip(
+                                    selected = state.selectedTag == tag,
+                                    onClick = { state.selectedTag = if (state.selectedTag == tag) null else tag },
+                                    label = { Text("#$tag", fontSize = 12.sp) },
+                                    shape = UNIT_CONTROL_SHAPE,
+                                    colors = unitFilterChipColors(colors),
+                                    border = unitFilterChipBorder(state.selectedTag == tag, true, colors)
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-            GalleryGrid()
+        ) { topOverlayHeight ->
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                GalleryGrid(
+                    topPadding = topOverlayHeight + 10.dp,
+                    bottomPadding = overlayInsets.bottomInset + 88.dp,
+                    startInset = overlayInsets.startInset,
+                    endInset = overlayInsets.endInset
+                )
+            }
         }
     }
     if (state.showManageAllTagsDialog) {
@@ -1553,7 +1671,7 @@ private fun WorkGalleryContent(
 }
 
 /** Keep technical details in the card menu so titles remain easy to scan. */
-private fun workGalleryDetails(work: Work): String = buildList {
+internal fun workGalleryDetails(work: Work): String = buildList {
     add(if (work.p5Version == P5_VERSION_LEGACY) "1.x" else "2.x")
     add("${1 + work.files.keys.count { it.endsWith(".js", ignoreCase = true) || it.endsWith(".mjs", ignoreCase = true) }} JS")
     val shaderCount = work.files.keys.count {
@@ -1567,7 +1685,7 @@ private fun workGalleryDetails(work: Work): String = buildList {
     if (work.libraries.containsKey("matter-js")) add("PHYSICS")
 }.joinToString(" · ")
 
-private fun workTypeBadge(work: Work): String {
+internal fun workTypeBadge(work: Work): String {
     val extensions = work.files.keys.map { it.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) }
     return when {
         extensions.any { it == "html" || it == "htm" } -> "HTML"
@@ -1594,7 +1712,7 @@ internal fun matchesGalleryQuery(work: Work, trimmedQuery: String, ftsMatchedIds
 }
 
 @Composable
-private fun GalleryCodeMatchBadge(
+internal fun GalleryCodeMatchBadge(
     match: GalleryCodeMatch,
     colors: ColorScheme,
     onClick: () -> Unit,

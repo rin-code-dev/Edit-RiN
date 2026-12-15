@@ -52,4 +52,14 @@ internal class RecordingTransfer(private val directory: File, private val allowE
         output = null
         id = ""
     }
+
+    @Synchronized fun cleanOrphanedFiles() {
+        val active = file?.canonicalPath
+        directory.listFiles()?.forEach { candidate ->
+            if (candidate.isFile && candidate.name.startsWith("recording-") && candidate.name.endsWith(".part") &&
+                candidate.canonicalPath != active) {
+                runCatching { candidate.delete() }
+            }
+        }
+    }
 }
